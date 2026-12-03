@@ -105,9 +105,21 @@ def _ints(value):
     return [_int(v) for v in (value if isinstance(value, list) else [value])]
 
 
+def _text(value, field):
+    """Reject text that cannot be stored as UTF-8 (lone surrogates)."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise DataError(f"{field} contains an unencodable character") from exc
+    return value
+
+
 def boss_name(localvalues, lang="en"):
     if isinstance(localvalues, dict):
-        return localvalues.get(lang) or localvalues.get("en") or "Unknown Boss"
+        for key in (lang, "en"):
+            value = localvalues.get(key)
+            if isinstance(value, str) and value:
+                return value
     return "Unknown Boss"
 
 
@@ -140,7 +152,10 @@ def parse(data, lang="en"):
             openid = str(openid)
         if not isinstance(openid, str) or not openid.strip():
             raise DataError("every run needs a non-empty openid")
+        openid = _text(openid, "openid")
         nickname = row.get("nickname")
+        if isinstance(nickname, str):
+            _text(nickname, "nickname")
         member = members.get(openid)
         if member is None:
             member = members[openid] = Member(
@@ -148,7 +163,13 @@ def parse(data, lang="en"):
                 else "Player")
         elif isinstance(nickname, str) and nickname:
             member.nickname = nickname
-        day = _int(row.get("day")) + 1
+        raw_day = _int(row.get("day"))
+        if not 0 <= raw_day < 2**31:
+            raise DataError("day is outside the supported range")
+        day = raw_day + 1
+        run_boss_name = _text(boss_name(row.get("name_localvalues"), lang),
+                              "boss name")
+        icon = _text(str(row.get("icon_id") or ""), "boss icon")
         number = per_day[openid, day] = per_day.get((openid, day), 0) + 1
         member.runs.append(Run(
             day=day,
@@ -156,15 +177,22 @@ def parse(data, lang="en"):
             difficulty=_int(row.get("difficulty")),
             level=_int(row.get("level")),
             boss_id=_int(row.get("boss_id")),
-            boss_name=boss_name(row.get("name_localvalues"), lang),
+            boss_name=run_boss_name,
             step=_int(row.get("step")),
             damage=_int(row.get("total_damage")),
             final_hit=_bool(row.get("is_final_hit")),
             squad=_squad(row.get("squad")),
             elements=_ints(row.get("element_id")),
-            boss_icon=str(row.get("icon_id") or ""),
+            boss_icon=icon,
             monster_model_id=_int(row.get("monster_model_id")),
         ))
+    for member in members.values():
+        if not INT64_MIN <= member.total <= INT64_MAX:
+            raise DataError("a member's total damage is outside the 64-bit "
+                            "integer range")
+    if not INT64_MIN <= sum(m.total for m in members.values()) <= INT64_MAX:
+        raise DataError("the season's total damage is outside the 64-bit "
+                        "integer range")
     return sorted(members.values(), key=lambda m: (-m.total, m.nickname))
 
 

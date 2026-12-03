@@ -63,6 +63,44 @@ class ShapesTest(unittest.TestCase):
             {"openid": "x", "nickname": "New"}))
         self.assertEqual(member.nickname, "New")
 
+    def test_rejects_days_outside_the_supported_range(self):
+        for day in (-1, 2**31, 2**63 - 1):
+            with self.subTest(day=day):
+                with self.assertRaises(DataError):
+                    parse(rows({"openid": "x", "day": day}))
+        (member,) = parse(rows({"openid": "x", "day": 2**31 - 1}))
+        self.assertEqual(member.runs[0].day, 2**31)
+
+    def test_boss_name_only_uses_non_empty_strings(self):
+        for name in (["bad"], {"nested": "bad"}, "", None, 42):
+            with self.subTest(name=name):
+                (member,) = parse(rows({
+                    "openid": "x", "name_localvalues": {"en": name}}))
+                self.assertEqual(member.runs[0].boss_name, "Unknown Boss")
+        (member,) = parse(rows({
+            "openid": "x", "name_localvalues": {"en": "Boss 1"}}))
+        self.assertEqual(member.runs[0].boss_name, "Boss 1")
+
+    def test_rejects_unencodable_text_fields(self):
+        for field in ("openid", "nickname", "icon_id"):
+            with self.subTest(field=field):
+                row = {"openid": "x", field: "\ud800"}
+                with self.assertRaises(DataError):
+                    parse(rows(row))
+        with self.assertRaises(DataError):
+            parse(rows({"openid": "x",
+                        "name_localvalues": {"en": "\ud800"}}))
+
+    def test_rejects_totals_that_would_overflow_sqlite(self):
+        with self.assertRaises(DataError):
+            parse(rows({"openid": "x", "total_damage": 2**62},
+                       {"openid": "x", "total_damage": 2**62}))
+        with self.assertRaises(DataError):
+            parse(rows({"openid": "a", "total_damage": 2**62},
+                       {"openid": "b", "total_damage": 2**62}))
+        (member,) = parse(rows({"openid": "x", "total_damage": 2**63 - 1}))
+        self.assertEqual(member.total, 2**63 - 1)
+
     def test_level_ignores_non_positive_and_invalid_values(self):
         (member,) = parse(rows({"openid": "x", "squad": [
             {"lv": -9999}, {"lv": 0}, {"lv": True}, {"lv": 530}]}))

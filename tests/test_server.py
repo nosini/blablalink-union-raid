@@ -383,6 +383,50 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(
             self.call("PUT", "/seasons/S1", "w-token", body)[0], 400)
 
+    def test_a_bad_boss_name_is_replaced_instead_of_crashing(self):
+        body = json.dumps({"participate_data": [{
+            "openid": "x", "nickname": "X", "day": 0, "total_damage": 5,
+            "name_localvalues": {"en": ["bad"]}}]}).encode()
+        self.assertEqual(
+            self.call("PUT", "/seasons/S1", "w-token", body)[0], 200)
+        report = json.loads(self.call(
+            "GET", "/report?season=S1&format=json", "r-token")[1])
+        run = report["members"][0]["days"]["1"]["runs"][0]
+        self.assertEqual(run["boss"], "Unknown Boss")
+
+    def test_bad_days_and_text_fields_are_refused_cleanly(self):
+        bad = [
+            {"openid": "x", "day": -1, "total_damage": 1},
+            {"openid": "x", "day": 2**31, "total_damage": 1},
+            {"openid": "\ud800", "day": 0, "total_damage": 1},
+            {"openid": "x", "nickname": "\ud800", "day": 0,
+             "total_damage": 1},
+            {"openid": "x", "day": 0, "total_damage": 1,
+             "icon_id": "\ud800"},
+            {"openid": "x", "day": 0, "total_damage": 1,
+             "name_localvalues": {"en": "\ud800"}},
+        ]
+        for row in bad:
+            body = json.dumps({"participate_data": [row]}).encode()
+            with self.subTest(row=row):
+                self.assertEqual(
+                    self.call("PUT", "/seasons/S1", "w-token", body)[0], 400)
+        self.assertEqual(self.call("GET", "/seasons", "r-token")[0], 200)
+
+    def test_totals_that_would_overflow_are_refused(self):
+        sums = (
+            [{"openid": "x", "day": 0, "total_damage": 2**62},
+             {"openid": "x", "day": 0, "total_damage": 2**62}],
+            [{"openid": "a", "day": 0, "total_damage": 2**62},
+             {"openid": "b", "day": 0, "total_damage": 2**62}],
+        )
+        for rows in sums:
+            body = json.dumps({"participate_data": rows}).encode()
+            with self.subTest(rows=rows):
+                self.assertEqual(
+                    self.call("PUT", "/seasons/S1", "w-token", body)[0], 400)
+        self.assertEqual(self.call("GET", "/seasons", "r-token")[0], 200)
+
     def test_bad_squad_shapes_are_stored_empty(self):
         for name, squad in (("S1", '"corrupt"'), ("S2", "[null]"),
                             ("S3", "42")):
