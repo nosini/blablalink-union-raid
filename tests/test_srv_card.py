@@ -117,6 +117,13 @@ class LimitTest(unittest.TestCase):
         self.assertEqual(sizes, [])
 
     @unittest.skipUnless(Image, "Pillow is not installed")
+    def test_too_many_rows_fail_before_any_name_is_measured(self):
+        with mock.patch.object(card._Fonts, "clip",
+                               side_effect=AssertionError("measured")):
+            with self.assertRaises(card.CardError):
+                card._layout(table(card.MAX_ROWS + 1))
+
+    @unittest.skipUnless(Image, "Pillow is not installed")
     def test_render_errors_become_card_errors(self):
         with mock.patch("PIL.Image.new", side_effect=MemoryError):
             with self.assertRaises(card.CardError):

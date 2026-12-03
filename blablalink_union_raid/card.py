@@ -43,6 +43,7 @@ COLOURS = {"green": "#57F287", "red": "#ED4245", "yellow": "#FEE75C",
 
 PAD = 14 * SCALE      # margin around everything
 MAX_TEXT_WIDTH = 1600  # a long title or footer is clipped at the edge
+MAX_ROWS = 200        # a union has at most 32 members
 GAP = 12 * SCALE      # padding on each side of a cell
 ROW_H = 19 * SCALE
 TITLE_H = 24 * SCALE
@@ -142,12 +143,12 @@ def _layout(table):
     with _LOCK:
         try:
             pen = fonts()
+            if len(table.rows) > MAX_ROWS:   # before measuring any of them
+                raise CardError("too many rows for one card")
             ign = table.header.index("IGN") if "IGN" in table.header else None
             cells = [[pen.clip(str(c)) if i == ign else plain(str(c))
                       for i, c in enumerate(values)]
                      for values, _ in table.rows]
-            if len(cells) > 200:
-                raise CardError("too many rows for one card")
             columns = [int(max(pen.length(text)
                                for text in [plain(str(table.header[i]))] +
                                [row[i] for row in cells])) + 2 * GAP

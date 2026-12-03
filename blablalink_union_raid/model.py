@@ -136,6 +136,8 @@ def parse(data, lang="en"):
         if not isinstance(row, dict):
             raise DataError("participate_data rows must be objects")
         openid = row.get("openid")
+        if isinstance(openid, int) and not isinstance(openid, bool):
+            openid = str(openid)
         if not isinstance(openid, str) or not openid.strip():
             raise DataError("every run needs a non-empty openid")
         nickname = row.get("nickname")

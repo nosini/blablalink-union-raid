@@ -18,10 +18,14 @@ class ShapesTest(unittest.TestCase):
 
     def test_rejects_a_missing_empty_or_null_openid(self):
         for row in ({}, {"openid": ""}, {"openid": "  "},
-                    {"openid": None}, {"openid": 7}):
+                    {"openid": None}, {"openid": True}):
             with self.subTest(row=row):
                 with self.assertRaises(DataError):
                     parse(rows(row))
+
+    def test_a_numeric_openid_is_kept_as_text(self):
+        (member,) = parse(rows({"openid": 29080123}))
+        self.assertEqual(member.openid, "29080123")
 
     def test_rejects_booleans_and_non_finite_numbers(self):
         for value in (True, False, float("inf"), float("-inf"), float("nan")):
