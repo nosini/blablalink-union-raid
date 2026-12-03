@@ -3,6 +3,7 @@
 """Card rendering shared between request threads, and its input limits."""
 
 import json
+import os
 import re
 import threading
 import time
@@ -83,6 +84,22 @@ class ClipTest(unittest.TestCase):
             [([1, "A\nB", "3/3", 1, "-", ""], [None] * 6)], "f")
         _, _, _, cells = card._layout(value)
         self.assertNotIn("\n", cells[0][1])
+
+
+class FontTest(unittest.TestCase):
+    def test_a_missing_overridden_font_is_an_error(self):
+        path = "/nonexistent/card-font.ttf"
+        with mock.patch.dict(os.environ, {"RAID_CARD_FONT": path}):
+            with self.assertRaises(card.CardError) as raised:
+                card._font_path(False)
+        self.assertIn(path, str(raised.exception))
+
+    def test_the_old_unsized_default_font_is_an_error(self):
+        with mock.patch.object(card, "_font_path", return_value=None), \
+                mock.patch("PIL.ImageFont.load_default",
+                           side_effect=TypeError):
+            with self.assertRaises(card.CardError):
+                card._Fonts()
 
 
 class LimitTest(unittest.TestCase):

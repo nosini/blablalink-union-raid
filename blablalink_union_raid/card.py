@@ -42,6 +42,7 @@ COLOURS = {"green": "#57F287", "red": "#ED4245", "yellow": "#FEE75C",
            "blue": "#5865F2", "grey": MUTED, None: INK}
 
 PAD = 14 * SCALE      # margin around everything
+MAX_TEXT_WIDTH = 1600  # a long title or footer is clipped at the edge
 GAP = 12 * SCALE      # padding on each side of a cell
 ROW_H = 19 * SCALE
 TITLE_H = 24 * SCALE
@@ -65,7 +66,9 @@ class CardError(RuntimeError):
 def _font_path(bold):
     """A monospace font file, searched by name so it survives other distros."""
     override = os.environ.get("RAID_CARD_FONT")
-    if override and os.path.exists(override):
+    if override:
+        if not os.path.isfile(override):
+            raise CardError(f"font not found: {override}")
         return override
     for name in FONT_STYLES[bold]:
         found = glob.glob(f"/usr/share/fonts/**/{name}", recursive=True)
@@ -96,8 +99,9 @@ class _Fonts:
                 raise CardError(f"cannot load the font {path}") from exc
         try:                       # Pillow's built-in font, sized since 10.1
             return ImageFont.load_default(size=size)
-        except TypeError:
-            return ImageFont.load_default()
+        except TypeError as exc:
+            raise CardError("Pillow 10.1 or newer is needed for the "
+                            "built-in font") from exc
 
     def font(self, name):
         return self._fonts[BOLD[name], name]
@@ -148,7 +152,12 @@ def _layout(table):
                                for text in [plain(str(table.header[i]))] +
                                [row[i] for row in cells])) + 2 * GAP
                        for i in range(len(table.header))]
-            width = 2 * PAD + sum(columns)
+            lines = (plain(str(table.title)),
+                     plain(str(table.intro).replace("**", "")),
+                     plain(str(table.footer)))
+            text_width = min(max(int(pen.length(text)) for text in lines),
+                             MAX_TEXT_WIDTH)
+            width = max(2 * PAD + sum(columns), 2 * PAD + text_width)
             height = (PAD + TITLE_H + INTRO_H + HEAD_H + len(cells) * ROW_H
                       + FOOTER_H + PAD)
             return width, height, columns, cells
@@ -215,7 +224,7 @@ def _payload(parts):
     return payload.replace("<", "\\u003c")
 
 
-def _component(table, url):
+def _component(table, url, has_image=True):
     """The component-embed payload: the image as one preview."""
     parts = [{"type": 10, "content":
               f"## **{plain(str(table.title))}**\n{plain(str(table.intro))}"}]
@@ -223,8 +232,9 @@ def _component(table, url):
         gone = ", ".join(_markdown(name) for name in table.gone[:12])
         parts.append({"type": 10,
                       "content": f"-# No runs this season: {gone}"})
-    parts.append({"type": 12, "items": [
-        {"media": {"url": url}, "description": "the table"}]})
+    if has_image:
+        parts.append({"type": 12, "items": [
+            {"media": {"url": url}, "description": "the table"}]})
     parts.append({"type": 10, "content": f"-# {plain(str(table.footer))}"})
     payload = _payload(parts)
     if len(payload.encode("utf-8")) > 2950 and table.gone:
@@ -241,7 +251,7 @@ PAGE = """<!doctype html>
 <meta property="og:site_name" content="Union Raid">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{intro}">
-<meta property="og:image" content="{image}">
+{image_tag}
 {dims}
 <meta property="og:url" content="{url}">
 <meta property="og:type" content="article">
@@ -282,20 +292,26 @@ def page(table, base, params):
         width, height, _, _ = _layout(table)
         dims = (f'<meta property="og:image:width" content="{width}">'
                 f'<meta property="og:image:height" content="{height}">')
+        has_image = True
     except CardError:
         dims = ""    # optional: Discord measures the image without them
+        has_image = False
     # `base` may be the request's Host header: every URL is escaped so it
     # cannot break out of the attribute or element it is written into.
     # (The payload keeps them raw: JSON escapes are its own protection.)
-    image = f'<img src="{html.escape(src)}" alt="the table">'
+    image_tag = f'<meta property="og:image" content="{html.escape(url)}">' \
+        if has_image else ""
+    image = f'<img src="{html.escape(src)}" alt="the table">' \
+        if has_image else ""
     gone = ('<p class="intro">No runs this season: '
             + html.escape(", ".join(plain(str(name))
                                     for name in table.gone)) + "</p>") \
         if table.gone else ""
     # _component escapes < so a nickname cannot close the script tag.
-    payload = _component(table, url)
+    payload = _component(table, url, has_image)
+    page_url = f"{base}/card?{query}" if query else f"{base}/card"
     return PAGE.format(
-        title=title, intro=intro, image=html.escape(url), dims=dims,
-        url=html.escape(f"{base}/card?{query}"), accent=ACCENT,
+        title=title, intro=intro, image_tag=image_tag, dims=dims,
+        url=html.escape(page_url), accent=ACCENT,
         payload=payload, img=image, gone=gone,
         footer=html.escape(plain(str(table.footer))))

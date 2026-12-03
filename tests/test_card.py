@@ -112,6 +112,23 @@ class CardTest(unittest.TestCase):
         self.assertEqual(image.size, (width, height))
 
     @unittest.skipUnless(Image, "Pillow is not installed")
+    def test_the_image_is_wide_enough_for_its_footer(self):
+        width, _, _, _ = card._layout(self.table)
+        self.assertGreaterEqual(
+            width, 2 * card.PAD + card.fonts().length(self.table.footer,
+                                                       "footer"))
+
+    def test_without_an_image_the_page_omits_every_image_reference(self):
+        with mock.patch.object(card, "_layout",
+                               side_effect=card.CardError("no Pillow")):
+            page = card.page(self.table, "https://raid.example", {})
+        self.assertNotIn("og:image", page)
+        self.assertNotIn("<img", page)
+        self.assertNotIn('"type": 12', page)
+        self.assertIn('content="https://raid.example/card"', page)
+        self.assertNotIn("/card?", page)
+
+    @unittest.skipUnless(Image, "Pillow is not installed")
     def test_long_names_are_clipped_to_the_column(self):
         table = sheet.Sheet("t", "i", sheet.SHEET, sheet.SHEET_LEFT,
                             [([1, "A" * 99, "3/3", 1, "-", ""], [None] * 6)],
@@ -128,7 +145,7 @@ class CardTest(unittest.TestCase):
         page = card.page(self.table, 'https://host"><script>', {})
         self.assertIn('content="https://host&quot;&gt;&lt;script&gt;'
                       '/card.png"', page)
-        self.assertIn('content="https://host&quot;&gt;&lt;script&gt;/card?"',
+        self.assertIn('content="https://host&quot;&gt;&lt;script&gt;/card"',
                       page)
         self.assertIn('<img src="/card.png"', page)
         self.assertNotIn('"><script>', page)
