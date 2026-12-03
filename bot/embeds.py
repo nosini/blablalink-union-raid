@@ -101,8 +101,9 @@ def grid(title, intro, header, left, rows, footer, reserve=0):
     `reserve` is for text added to the last embed after this, such as the
     leaver field; it comes out of the message's 6000 character budget.
     """
-    title, intro, footer = embed_text(title, TITLE_LIMIT), plain(intro), \
-        embed_text(footer, 2048)
+    title, footer = embed_text(title, TITLE_LIMIT), embed_text(footer, 2048)
+    intro = plain(intro).strip()
+    intro = f"{intro}\n" if intro else ""
     head, body = table_lines(header, left, rows)
     fence = len("```ansi\n\n```")
     budget = TOTAL_LIMIT - len(title) - len(footer) - reserve

@@ -98,6 +98,16 @@ class EmbedTest(unittest.TestCase):
         self.assertNotIn("↓", text)
         self.assertNotIn("New!", text)
 
+    def test_the_intro_is_on_its_own_line_before_the_table(self):
+        compared = json.loads(compare.as_json(
+            compare.compare(self.old, self.new), "2026-09", "2026-10"))
+        for built in (embeds.season(wrapped(self.new, self.old)),
+                      embeds.day(wrapped(self.new, self.old), 2),
+                      embeds.compare(compared)):
+            lines = built[0].description.splitlines()
+            self.assertTrue(lines[0])
+            self.assertEqual(lines[1], "```ansi")
+
     def test_day_ranks_like_the_leaders_sheet(self):
         def entry(total, runs, kills=0):
             return {"total": total, "runs": [
@@ -286,6 +296,7 @@ class HistoryTest(unittest.TestCase):
         built = embeds.history(self.data, "Bob")
         text = self.plain(built)
         self.assertIn("Bob · Union Raid history", built[0].title)
+        self.assertEqual(built[0].description.splitlines()[1], "```ansi")
         table = text.split("```ansi")[1]
         self.assertLess(table.index("S46"), table.index("S45"))
         # S45 day 2: Bob 2100 was 1st; S46 day 2: Bob 2500 is 1st
