@@ -167,9 +167,9 @@ class Client:
                 body = json.load(response)
         except urllib.error.HTTPError as exc:
             raise ApiError(f"the API answered HTTP {exc.code}") from None
-        except (OSError, http.client.HTTPException, ValueError):
-            raise ApiError("can't read the API's answer: connection or "
-                           "response problem") from None
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            reason = getattr(exc, "reason", None) or type(exc).__name__
+            raise ApiError(f"can't read the API's answer: {reason}") from None
         if not isinstance(body, dict):
             raise ApiError("can't read the API's answer: not a JSON object")
         if body.get("code") == NOT_LOGGED_IN:
@@ -191,7 +191,8 @@ class Client:
         if not isinstance(card, dict) or not card.get("guild_id"):
             raise ApiError(
                 f"couldn't find your union (API code {body.get('code')}: "
-                f"{body.get('msg')}). Is this account in a union? Otherwise "
+                f"{body.get('msg')}). Is this account in a union, and does it "
+                f"have a game account linked on blablalink.com? Otherwise "
                 f"give --guild-id and --area-id")
         openid = next((str(v) for k, v in card.items()
                        if v and k.lower().replace("_", "") in

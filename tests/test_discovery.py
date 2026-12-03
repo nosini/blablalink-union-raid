@@ -14,6 +14,7 @@ import threading
 import types
 import unittest
 from unittest import mock
+import urllib.error
 import warnings
 
 from blablalink_union_raid import api as api_module
@@ -152,6 +153,23 @@ class DiscoveryTest(unittest.TestCase):
             client.opener.open.return_value = io.BytesIO(body)
             with self.assertRaises(ApiError):
                 client.call("GetMyGuildInfo", {})
+
+    def test_a_connection_error_keeps_its_reason(self):
+        client = Client.__new__(Client)
+        client.timeout = 1
+        client.opener = mock.Mock()
+        client.opener.open.side_effect = urllib.error.URLError("dns failure")
+        with self.assertRaises(ApiError) as raised:
+            client.call("GetMyGuildInfo", {})
+        self.assertIn("dns failure", str(raised.exception))
+
+    def test_no_union_explains_the_linked_account(self):
+        client = Client.__new__(Client)
+        client.call = mock.Mock(return_value={"code": 0, "data": {"card": {}}})
+        with self.assertRaises(ApiError) as raised:
+            client.my_union()
+        self.assertIn("game account linked on blablalink.com",
+                      str(raised.exception))
 
     def test_non_dict_data_is_a_clean_error(self):
         for data in ([], "x", 3):
