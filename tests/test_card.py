@@ -88,7 +88,8 @@ class CardTest(unittest.TestCase):
         page = card.page(table, "https://raid.example.org", {})
         self.assertIn("No runs this season: Carol (was #2)", page)
         payload = self.payload(page)["component"]
-        self.assertIn("Carol (was #2)", payload["components"][1]["content"])
+        self.assertIn("Carol \\(was \\#2\\)",
+                      payload["components"][1]["content"])
 
     def test_payload_never_closes_the_script_tag(self):
         table = sheet.Sheet("Union Raid · </script> · day 1", "intro",

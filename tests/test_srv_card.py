@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Card rendering shared between the server's request threads."""
+"""Card rendering shared between request threads, and its input limits."""
 
+import json
+import re
 import threading
 import time
 import unittest
@@ -15,10 +17,11 @@ except ImportError:
     Image = None
 
 
-def table():
-    return sheet.Sheet("Union Raid · S1 · day 1", "intro", sheet.SHEET,
-                       sheet.SHEET_LEFT,
-                       [([1, "A", "3/3", 100, "-", ""], [None] * 6)], "foot")
+def table(rows=1):
+    return sheet.Sheet(
+        "Union Raid · S1 · day 1", "intro", sheet.SHEET, sheet.SHEET_LEFT,
+        [([i, f"M{i}", "3/3", 100, "-", ""], [None] * 6)
+         for i in range(1, rows + 1)], "foot")
 
 
 class LockTest(unittest.TestCase):
@@ -48,6 +51,89 @@ class LockTest(unittest.TestCase):
             for thread in threads:
                 thread.join()
         self.assertEqual(peak, 1)
+
+
+class ClipTest(unittest.TestCase):
+    @unittest.skipUnless(Image, "Pillow is not installed")
+    def test_a_long_name_is_capped_before_it_is_measured(self):
+        seen = []
+        original = card._Fonts.length
+
+        def counting(pen, text, name="body"):
+            seen.append(len(text))
+            return original(pen, text, name)
+
+        with mock.patch.object(card._Fonts, "length", counting):
+            clipped = card.fonts().clip("A" * 5000)
+        self.assertLessEqual(len(clipped), card.NAME_CHARS * 4)
+        self.assertLess(sum(seen), 10000)
+
+    @unittest.skipUnless(Image, "Pillow is not installed")
+    def test_breaks_and_controls_are_removed(self):
+        clipped = card.fonts().clip("A\nB\r\x00")
+        for char in "\n\r\x00":
+            self.assertNotIn(char, clipped)
+        self.assertLessEqual(len(card.fonts().clip("A" + "\u0301" * 500)),
+                             card.NAME_CHARS * 4)
+
+    @unittest.skipUnless(Image, "Pillow is not installed")
+    def test_layout_sanitises_every_row(self):
+        value = sheet.Sheet(
+            "t", "i", sheet.SHEET, sheet.SHEET_LEFT,
+            [([1, "A\nB", "3/3", 1, "-", ""], [None] * 6)], "f")
+        _, _, _, cells = card._layout(value)
+        self.assertNotIn("\n", cells[0][1])
+
+
+class LimitTest(unittest.TestCase):
+    @unittest.skipUnless(Image, "Pillow is not installed")
+    def test_more_than_200_rows_fails_before_allocating(self):
+        sizes = []
+
+        def no_image(size, *args, **kwargs):
+            sizes.append(size)
+            raise AssertionError("an image was allocated")
+
+        with mock.patch("PIL.Image.new", side_effect=no_image):
+            with self.assertRaises(card.CardError):
+                card.png(table(201))
+        self.assertEqual(sizes, [])
+
+    @unittest.skipUnless(Image, "Pillow is not installed")
+    def test_render_errors_become_card_errors(self):
+        with mock.patch("PIL.Image.new", side_effect=MemoryError):
+            with self.assertRaises(card.CardError):
+                card.png(table())
+
+
+class ComponentTest(unittest.TestCase):
+    def payload(self, page):
+        found = re.search(
+            r'<script id="discord:component-embed"[^>]*>(.*?)</script>',
+            page, re.S)
+        return found.group(1), json.loads(found.group(1))
+
+    def test_leavers_are_stripped_and_markdown_is_escaped(self):
+        value = sheet.Sheet(
+            "Union Raid · S1", "intro", sheet.COMPARE, sheet.COMPARE_LEFT,
+            [([1, "Bob", 5, "-", "+2", ""], [None] * 6)], "foot",
+            ["[Click](https://example.invalid) (was #1)",
+             "Bob\n# Big (was #2)"])
+        _, payload = self.payload(card.page(value, "https://raid.example", {}))
+        contents = [part["content"] for part in
+                    payload["component"]["components"] if part["type"] == 10]
+        gone = next(text for text in contents if text.startswith("-# No runs"))
+        self.assertNotIn("\n", gone)
+        self.assertNotIn("[Click](", gone)
+        self.assertIn("\\[", gone)
+
+    def test_a_payload_with_many_angle_brackets_stays_under_3000_bytes(self):
+        value = sheet.Sheet(
+            "Union Raid · S1", "intro", sheet.COMPARE, sheet.COMPARE_LEFT,
+            [([1, "Bob", 5, "-", "+2", ""], [None] * 6)], "foot",
+            ["<" * 200] * 12)
+        raw, _ = self.payload(card.page(value, "https://raid.example", {}))
+        self.assertLessEqual(len(raw.encode("utf-8")), 3000)
 
 
 if __name__ == "__main__":

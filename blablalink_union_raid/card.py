@@ -21,8 +21,11 @@ import html
 import io
 import json
 import os
+import re
 import threading
 from urllib.parse import urlencode
+
+from .text import plain
 
 NAME_CHARS = 13       # an IGN is clipped to this many characters
 
@@ -104,12 +107,18 @@ class _Fonts:
 
     def clip(self, text):
         """An IGN that fits: too long becomes '…'."""
+        text = plain(str(text))[:NAME_CHARS * 4]
         limit = self.length("M" * NAME_CHARS)
         if self.length(text) <= limit:
             return text
-        while text and self.length(text + "…") > limit:
-            text = text[:-1]
-        return text + "…"
+        low, high = 0, len(text)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if self.length(text[:mid] + "…") <= limit:
+                low = mid
+            else:
+                high = mid - 1
+        return text[:low] + "…"
 
 
 _FONTS = None
@@ -127,18 +136,24 @@ def fonts():
 def _layout(table):
     """(width, height, column widths, drawn cell texts) of the image."""
     with _LOCK:
-        pen = fonts()
-        ign = table.header.index("IGN") if "IGN" in table.header else None
-        cells = [[pen.clip(str(c)) if i == ign else str(c)
-                  for i, c in enumerate(values)] for values, _ in table.rows]
-        columns = [int(max(pen.length(text)
-                           for text in [str(table.header[i])] +
-                           [row[i] for row in cells])) + 2 * GAP
-                   for i in range(len(table.header))]
-        width = 2 * PAD + sum(columns)
-        height = (PAD + TITLE_H + INTRO_H + HEAD_H + len(cells) * ROW_H
-                  + FOOTER_H + PAD)
-        return width, height, columns, cells
+        try:
+            pen = fonts()
+            ign = table.header.index("IGN") if "IGN" in table.header else None
+            cells = [[pen.clip(str(c)) if i == ign else plain(str(c))
+                      for i, c in enumerate(values)]
+                     for values, _ in table.rows]
+            if len(cells) > 200:
+                raise CardError("too many rows for one card")
+            columns = [int(max(pen.length(text)
+                               for text in [plain(str(table.header[i]))] +
+                               [row[i] for row in cells])) + 2 * GAP
+                       for i in range(len(table.header))]
+            width = 2 * PAD + sum(columns)
+            height = (PAD + TITLE_H + INTRO_H + HEAD_H + len(cells) * ROW_H
+                      + FOOTER_H + PAD)
+            return width, height, columns, cells
+        except (OSError, ValueError, MemoryError) as exc:
+            raise CardError("cannot lay out the card") from exc
 
 
 def png(table):
@@ -148,58 +163,73 @@ def png(table):
     except ImportError as exc:
         raise CardError("Pillow is not installed") from exc
     with _LOCK:
-        width, height, columns, cells = _layout(table)
-        pen = fonts()
-        image = Image.new("RGB", (width, height), PAPER)
-        draw = ImageDraw.Draw(image)
+        try:
+            width, height, columns, cells = _layout(table)
+            pen = fonts()
+            image = Image.new("RGB", (width, height), PAPER)
+            draw = ImageDraw.Draw(image)
 
-        def text(xy, value, name, colour):
-            draw.text(xy, str(value), font=pen.font(name), fill=colour)
+            def text(xy, value, name, colour):
+                draw.text(xy, plain(str(value)), font=pen.font(name),
+                          fill=colour)
 
-        y = PAD
-        text((PAD, y), table.title, "title", ACCENT)
-        y += TITLE_H
-        text((PAD, y), table.intro.replace("**", ""), "intro", MUTED)
-        y += INTRO_H
-        for i, head in enumerate(table.header):
-            x = PAD + sum(columns[:i]) + (GAP if i in table.left else
-                                          int(columns[i] - GAP
-                                              - pen.length(head)))
-            text((x, y), head, "body", ACCENT)
-        y += HEAD_H
-        for number, ((_, colours), row) in enumerate(zip(table.rows, cells)):
-            if number % 2:      # a faint zebra line to follow the rows
-                draw.rectangle((0, y, width, y + ROW_H), fill=ZEBRA)
-            for i, value in enumerate(row):
-                x = PAD + sum(columns[:i]) + (GAP if i in table.left else
-                                              int(columns[i] - GAP
-                                                  - pen.length(value)))
-                text((x, y), value, "body", COLOURS[colours[i]])
-            y += ROW_H
-        text((PAD, height - FOOTER_H), table.footer, "footer", MUTED)
-        out = io.BytesIO()
-        image.save(out, "PNG")
-        return out.getvalue()
+            y = PAD
+            text((PAD, y), table.title, "title", ACCENT)
+            y += TITLE_H
+            text((PAD, y), table.intro.replace("**", ""), "intro", MUTED)
+            y += INTRO_H
+            for i, head in enumerate(table.header):
+                x = PAD + sum(columns[:i]) + (
+                    GAP if i in table.left else
+                    int(columns[i] - GAP - pen.length(plain(str(head)))))
+                text((x, y), head, "body", ACCENT)
+            y += HEAD_H
+            for number, ((_, colours), row) in enumerate(zip(table.rows,
+                                                             cells)):
+                if number % 2:  # a faint zebra line to follow the rows
+                    draw.rectangle((0, y, width, y + ROW_H), fill=ZEBRA)
+                for i, value in enumerate(row):
+                    x = PAD + sum(columns[:i]) + (
+                        GAP if i in table.left else
+                        int(columns[i] - GAP - pen.length(value)))
+                    text((x, y), value, "body", COLOURS[colours[i]])
+                y += ROW_H
+            text((PAD, height - FOOTER_H), table.footer, "footer", MUTED)
+            out = io.BytesIO()
+            image.save(out, "PNG")
+            return out.getvalue()
+        except (OSError, ValueError, MemoryError) as exc:
+            raise CardError("cannot draw the card") from exc
+
+
+def _markdown(text):
+    """One line in a component: no controls, no live Discord markup."""
+    text = plain(str(text))
+    return re.sub(r"([\\*_~`|\[\]()<>#])", r"\\\1", text)
+
+
+def _payload(parts):
+    payload = json.dumps({"component": {
+        "type": 17, "accent_color": int(ACCENT[1:], 16),
+        "components": parts}}, separators=(",", ":"))
+    return payload.replace("<", "\\u003c")
 
 
 def _component(table, url):
     """The component-embed payload: the image as one preview."""
-    parts = [{"type": 10, "content": f"## **{table.title}**\n{table.intro}"}]
+    parts = [{"type": 10, "content":
+              f"## **{plain(str(table.title))}**\n{plain(str(table.intro))}"}]
     if table.gone:
-        gone = ", ".join(name.replace("`", "'") for name in table.gone[:12])
+        gone = ", ".join(_markdown(name) for name in table.gone[:12])
         parts.append({"type": 10,
                       "content": f"-# No runs this season: {gone}"})
     parts.append({"type": 12, "items": [
         {"media": {"url": url}, "description": "the table"}]})
-    parts.append({"type": 10, "content": f"-# {table.footer}"})
-    payload = json.dumps({"component": {
-        "type": 17, "accent_color": int(ACCENT[1:], 16),
-        "components": parts}}, separators=(",", ":"))
-    if len(payload) > 2950 and table.gone:  # Discord caps at 3000
+    parts.append({"type": 10, "content": f"-# {plain(str(table.footer))}"})
+    payload = _payload(parts)
+    if len(payload.encode("utf-8")) > 2950 and table.gone:
         del parts[1]       # the image matters more than who is missing
-        payload = json.dumps({"component": {
-            "type": 17, "accent_color": int(ACCENT[1:], 16),
-            "components": parts}}, separators=(",", ":"))
+        payload = _payload(parts)
     return payload
 
 
@@ -246,8 +276,8 @@ def page(table, base, params):
     query = urlencode(params)
     src = f"/card.png?{query}" if query else "/card.png"
     url = base + src
-    title = html.escape(table.title)
-    intro = html.escape(table.intro.replace("**", ""))
+    title = html.escape(plain(str(table.title)))
+    intro = html.escape(plain(str(table.intro).replace("**", "")))
     try:
         width, height, _, _ = _layout(table)
         dims = (f'<meta property="og:image:width" content="{width}">'
@@ -259,12 +289,13 @@ def page(table, base, params):
     # (The payload keeps them raw: JSON escapes are its own protection.)
     image = f'<img src="{html.escape(src)}" alt="the table">'
     gone = ('<p class="intro">No runs this season: '
-            + html.escape(", ".join(table.gone)) + "</p>") \
+            + html.escape(", ".join(plain(str(name))
+                                    for name in table.gone)) + "</p>") \
         if table.gone else ""
-    # < would let a nickname close the script tag; JSON escapes are safe.
-    payload = _component(table, url).replace("<", "\\u003c")
+    # _component escapes < so a nickname cannot close the script tag.
+    payload = _component(table, url)
     return PAGE.format(
         title=title, intro=intro, image=html.escape(url), dims=dims,
         url=html.escape(f"{base}/card?{query}"), accent=ACCENT,
         payload=payload, img=image, gone=gone,
-        footer=html.escape(table.footer))
+        footer=html.escape(plain(str(table.footer))))
