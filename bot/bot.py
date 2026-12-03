@@ -203,9 +203,14 @@ async def seasons(interaction: discord.Interaction):
     except embeds.Empty as exc:
         await interaction.followup.send(f"{exc}", suppress_embeds=True)
         return
-    lines = [f"**{embeds.embed_text(s['name'])}** · "
-             f"{embeds.short(s['total'])} · {s['members']} members"
-             for s in reversed(found)]
+    lines = []
+    for season in reversed(found):
+        line = (f"**{embeds.embed_text(season['name'])}** · "
+                f"{embeds.short(season['total'])} · "
+                f"{season['members']} members")
+        if len("\n".join(lines + [line])) > embeds.DESC_LIMIT:
+            break
+        lines.append(line)
     await interaction.followup.send(embed=discord.Embed(
         title="Union Raid seasons", colour=embeds.COLOUR,
         description="\n".join(lines) or "No seasons stored yet."))

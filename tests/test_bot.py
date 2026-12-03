@@ -219,15 +219,48 @@ class EmbedTest(unittest.TestCase):
         self.assertNotIn("[Click](", built[0].title)
         self.assertNotIn("\n", built[0].title)
 
+    def test_compare_stays_within_the_message_budget(self):
+        data = {"from": "a" * 64, "to": "b" * 64, "members": []}
+        for i in range(129):
+            data["members"].append({
+                "openid": str(i), "member": "m" * 64, "rank": i + 1,
+                "prev_rank": i + 1, "move": 0, "status": "same",
+                "total": 10**9, "prev_total": 10**9, "delta": 0,
+                "level": 500, "prev_level": 500, "level_change": 0})
+        for i in range(59):
+            data["members"].append({
+                "openid": f"g{i}", "member": "g" * 64, "rank": None,
+                "prev_rank": i + 1, "move": None, "status": "absent",
+                "total": 0, "prev_total": 10**9, "delta": -10**9,
+                "level": None, "prev_level": 500, "level_change": None})
+        built = embeds.compare(data)
+        self.assertLessEqual(sum(len(e) for e in built), 6000)
+        self.assertTrue(all(len(e.description) <= 4096 for e in built))
+        self.assertLessEqual(len(built[-1].fields[0].value), 1024)
+
+    def test_member_stays_within_the_message_budget(self):
+        members = []
+        for i in range(3):
+            runs = [{"run": j + 1, "boss": "b" * 200, "damage": 10**6,
+                     "final_hit": True} for j in range(30)]
+            members.append({
+                "openid": str(i), "member": "n" * 300, "rank": i + 1,
+                "total": 30 * 10**6, "level": 500, "previous": {},
+                "days": {"1": {"total": 30 * 10**6, "runs": runs}}})
+        data = {"season": "S" * 300, "ingested_at": "t",
+                "compared_with": None, "members": members}
+        built = embeds.member(data)
+        self.assertLessEqual(sum(len(e) for e in built), 6000)
+        self.assertTrue(all(len(e.title) <= 256 for e in built))
+        self.assertTrue(all(len(e.description) <= 4096 for e in built))
+
     def test_long_rankings_stay_within_discord_limits(self):
         data = wrapped(self.new)
         data["members"] = [dict(data["members"][0], member=f"m{i}" * 6,
                                 openid=str(i)) for i in range(400)]
         built = embeds.season(data)
         self.assertTrue(all(len(e.description) <= 4096 for e in built))
-        self.assertLessEqual(sum(len(e.description) + len(e.title or "")
-                                 + len(e.footer.text or "")
-                                 for e in built), 6000)
+        self.assertLessEqual(sum(len(e) for e in built), 6000)
         self.assertIn("more", built[-1].description)
         # every embed holds a complete code block
         self.assertTrue(all(e.description.count("```") % 2 == 0
@@ -505,6 +538,19 @@ class BotTest(unittest.TestCase):
         asyncio.run(bot.on_error(interaction, ValueError("secret")))
         interaction.response.send_message.assert_awaited_once()
         interaction.followup.send.assert_not_awaited()
+
+    def test_the_seasons_list_fits_one_description(self):
+        found = [{"name": f"S{i}" + "x" * 60, "total": 10**9, "members": 30}
+                 for i in range(200)]
+        interaction = mock.Mock(
+            response=mock.Mock(defer=mock.AsyncMock()),
+            followup=mock.Mock(send=mock.AsyncMock()))
+        with mock.patch.object(bot, "fetch",
+                               mock.AsyncMock(return_value=found)):
+            asyncio.run(bot.seasons.callback(interaction))
+        embed = interaction.followup.send.await_args.kwargs["embed"]
+        self.assertLessEqual(len(embed.description), 4096)
+        self.assertLessEqual(len(embed), 6000)
 
     def test_picture_keeps_the_list_of_leavers(self):
         data = json.loads(compare.as_json(

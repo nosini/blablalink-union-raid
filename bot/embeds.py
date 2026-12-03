@@ -14,8 +14,9 @@ from blablalink_union_raid import sheet
 from blablalink_union_raid.text import plain
 
 COLOUR = discord.Colour(0xF2A900)
-BODY = 4000   # an embed description holds 4096 characters
-BUDGET = 5500  # a message holds 6000 characters of embeds
+TITLE_LIMIT = 256
+DESC_LIMIT = 4096
+TOTAL_LIMIT = 6000
 
 # The ranking rules live in the shared module; these stay as its aliases.
 Empty = sheet.Empty
@@ -94,27 +95,59 @@ def block(header, left, rows):
     return "```ansi\n" + "\n".join([head] + body) + "\n```"
 
 
-def grid(title, intro, header, left, rows, footer):
-    """The table as embeds, split into complete code blocks as needed."""
-    title, intro, footer = embed_text(title, 256), plain(intro), \
+def grid(title, intro, header, left, rows, footer, reserve=0):
+    """The table as embeds, split into complete code blocks as needed.
+
+    `reserve` is for text added to the last embed after this, such as the
+    leaver field; it comes out of the message's 6000 character budget.
+    """
+    title, intro, footer = embed_text(title, TITLE_LIMIT), plain(intro), \
         embed_text(footer, 2048)
     head, body = table_lines(header, left, rows)
     fence = len("```ansi\n\n```")
-    kept, used = [], len(intro) + len(head)
-    for text in body:
-        if used + len(text) + 1 > BUDGET:
-            kept.append(f"…and {len(body) - len(kept)} more")
-            break
-        kept.append(text)
-        used += len(text) + 1
+    budget = TOTAL_LIMIT - len(title) - len(footer) - reserve
+    margin = len("…and 999 more") + 1
+
+    def length(chunk, first):
+        return (len(intro) if first else 0) + fence \
+            + len("\n".join([head] + chunk))
+
     chunks, current = [], []
-    for text in kept:
-        if sum(len(t) + 1 for t in current) + len(text) + len(head) + fence \
-                + len(intro) > BODY:
-            chunks.append(current)
-            current = []
-        current.append(text)
-    chunks.append(current)
+    used, index = 0, 0
+    while index < len(body):
+        first = not chunks
+        candidate = current + [body[index]]
+        cost = length(candidate, first)
+        if cost > DESC_LIMIT:
+            if current:
+                used += length(current, first)
+                chunks.append(current)
+                current = []
+                continue
+            index += 1          # a single row wider than an embed
+            continue
+        if used + cost + margin > budget:
+            break
+        current = candidate
+        index += 1
+    if index < len(body):
+        hidden = len(body) - index
+        while True:
+            more = f"…and {hidden} more"
+            first = not chunks
+            candidate = current + [more]
+            cost = length(candidate, first)
+            if cost <= DESC_LIMIT and used + cost <= budget:
+                current = candidate
+                break
+            if not current:
+                break
+            current = current[:-1]
+            hidden += 1
+    if current:
+        chunks.append(current)
+    if not chunks:
+        chunks.append([])
     result = []
     for i, chunk in enumerate(chunks):
         text = "\n".join([head] + chunk)
@@ -126,14 +159,14 @@ def grid(title, intro, header, left, rows, footer):
     return result
 
 
-def _grid(table):
+def _grid(table, reserve=0):
     """A sheet as embeds, with the IGN column clipped to fit the block."""
     ign = table.header.index("IGN") if "IGN" in table.header else None
     rows = [(( [clip(cell) if i == ign else cell
                 for i, cell in enumerate(cells)], colours))
             for cells, colours in table.rows]
     return grid(table.title, f"{table.intro}\n", table.header, table.left,
-                rows, table.footer)
+                rows, table.footer, reserve)
 
 
 def day(data, number):
@@ -222,8 +255,13 @@ def member(data):
     if not members:
         raise Empty("No member matches that name.")
     compared = data["compared_with"]
+    footer = f"Updated {data['ingested_at']}"
+    if len(members) > 3:
+        footer += f" · {len(members)} match, showing 3: be more specific"
+    footer = embed_text(footer, 2048)
+    total_budget = TOTAL_LIMIT - len(footer)
     result = []
-    for index, m in enumerate(members[:3], 1):  # 6000 characters per message
+    for index, m in enumerate(members[:3], 1):
         previous = m.get("previous") or {}
         rank = m.get("rank") or index
         if compared and previous.get("rank"):
@@ -242,26 +280,39 @@ def member(data):
                   "Finisher" if r["final_hit"] else ""],
                  [None, None, None, None, "blue" if r["final_hit"] else None])
                 for day, entry in m["days"].items() for r in entry["runs"]]
-        text = f"Lv {m['level']}\n" if m.get("level") else ""
-        text += summary
-        if rows:
-            text += "\n" + block(RUNS, RUNS_LEFT, rows[:MAX_RUNS])
-        if len(rows) > MAX_RUNS:
-            text += f"\n…and {len(rows) - MAX_RUNS} more runs"
-        result.append(discord.Embed(
-            title=embed_text(f"{m['member']} · {data['season']}", 256),
-            description=text, colour=COLOUR))
-    footer = f"Updated {data['ingested_at']}"
-    if len(members) > 3:
-        footer += f" · {len(members)} match, showing 3: be more specific"
-    result[-1].set_footer(text=embed_text(footer, 2048))
+        title = embed_text(f"{m['member']} · {data['season']}", TITLE_LIMIT)
+        remaining = total_budget - sum(len(e) for e in result)
+        allowed = min(DESC_LIMIT, remaining - len(title))
+        if allowed <= 0:
+            break
+        shown = min(len(rows), MAX_RUNS)
+        while True:
+            text = f"Lv {m['level']}\n" if m.get("level") else ""
+            text += summary
+            if rows and shown:
+                text += "\n" + block(RUNS, RUNS_LEFT, rows[:shown])
+            hidden = len(rows) - shown
+            if hidden:
+                text += f"\n…and {hidden} more runs"
+            if len(text) <= allowed or shown == 0:
+                break
+            shown -= 1
+        if len(text) > allowed:
+            break
+        result.append(discord.Embed(title=title, description=text,
+                                    colour=COLOUR))
+    if not result:
+        raise Empty("No member fits in one message.")
+    result[-1].set_footer(text=footer)
     return result
 
 
 def compare(data):
     table = sheet.compare(data)
-    result = _grid(table)
-    if table.gone:
-        result[-1].add_field(name="No runs this season",
-                             value=gone_text(table.gone), inline=False)
+    gone = gone_text(table.gone) if table.gone else ""
+    reserve = len("No runs this season") + len(gone) if gone else 0
+    result = _grid(table, reserve)
+    if gone:
+        result[-1].add_field(name="No runs this season", value=gone,
+                             inline=False)
     return result
