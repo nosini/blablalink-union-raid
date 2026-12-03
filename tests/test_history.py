@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 from blablalink_union_raid import cli, compare
-from blablalink_union_raid.history import HistoryError, Store
+from blablalink_union_raid.history import HistoryError, Store, season_order
 from blablalink_union_raid.model import Member, Run, parse
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -165,6 +165,13 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(store.save("s1", parse(NEW)))
         self.assertEqual(store.names(), ["s1", "s2"])
         self.assertEqual(len(store.load("s1")), 3)  # not 6
+
+    def test_unicode_digits_in_a_season_name_are_plain_text(self):
+        self.assertEqual(season_order("S1²")[-2:], ["²", "S1²"])
+        self.assertLess(season_order("S01"), season_order("S1"))
+        store = Store(self.path)
+        store.save("S1²", parse(OLD))
+        self.assertEqual(store.names(), ["S1²"])
 
     def test_seasons_are_ordered_by_name_not_ingest_time(self):
         store = Store(self.path)

@@ -63,8 +63,9 @@ def season_order(name):
     """Sort key putting '2026-09' before '2026-10' and 'S9' before 'S10'."""
     # re.split alternates text and number, so keys of different names
     # compare text with text and number with number.
-    return [int(part) if part.isdigit() else part
-            for part in re.split(r"(\d+)", name)]
+    parts = re.split(r"([0-9]+)", name)
+    return [int(part) if i % 2 else part
+            for i, part in enumerate(parts)] + [name]
 
 
 def default_path():
