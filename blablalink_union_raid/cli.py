@@ -34,8 +34,11 @@ def result_data(result):
 
 
 def load(path):
-    with open(path, encoding="utf-8") as stream:
-        data = json.load(stream)
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError) as exc:
+        raise DataError(f"can't read {path}: {exc}") from None
     # A file written by `fetch` holds one response per endpoint.
     for key in DATA_KEYS:
         if isinstance(data, dict) and key in data:
@@ -240,6 +243,8 @@ def _previous(store, names, name, args):
 
 
 def cmd_report(args):
+    if args.day is not None and args.day < 1:
+        raise SystemExit("error: --day must be 1 or more")
     if args.input and args.season:
         raise SystemExit("error: give a file or --season, not both")
     if args.input:
@@ -257,7 +262,8 @@ def cmd_report(args):
     if args.member:
         wanted = args.member.casefold()
         only = {m.openid for m in members
-                if wanted in m.nickname.casefold() or wanted == m.openid}
+                if wanted in m.nickname.casefold()
+                or wanted == m.openid.casefold()}
     print(FORMATS[args.format](members, args.day, previous, previous_name,
                                only).rstrip("\n"))
 

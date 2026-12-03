@@ -182,7 +182,8 @@ def card_url(params, data):
     params = {k: v for k, v in params.items() if v is not None}
     if data.get("ingested_at"):
         params["v"] = data["ingested_at"]
-    return f"{PUBLIC}/card?{urlencode(params)}"
+    query = urlencode(params)
+    return f"{PUBLIC}/card?{query}" if query else f"{PUBLIC}/card"
 
 
 async def season_names(interaction, current):
@@ -246,6 +247,11 @@ async def member(interaction: discord.Interaction, name: str,
 @app_commands.autocomplete(old=season_names, new=season_names)
 async def compare(interaction: discord.Interaction, old: str | None = None,
                   new: str | None = None):
+    if bool(old) != bool(new):
+        await interaction.response.send_message(
+            "give both old and new, or neither", ephemeral=True,
+            suppress_embeds=True)
+        return
     await show(interaction, embeds.compare, "/compare", table=sheet.compare,
                card=lambda data: {"from": data["from"], "to": data["to"]},
                **{"from": old, "to": new})

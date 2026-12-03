@@ -405,6 +405,24 @@ class BotTest(unittest.TestCase):
                          "https://raid.example.org/card?season=2026-10"
                          "&v=2026-11-09+20%3A17%3A35")
 
+    def test_a_card_without_parameters_has_no_question_mark(self):
+        with mock.patch.object(bot, "PUBLIC", "https://raid.example.org"):
+            self.assertEqual(
+                bot.card_url({}, {"ingested_at": None}),
+                "https://raid.example.org/card")
+
+    def test_compare_needs_both_seasons_or_neither(self):
+        interaction = mock.Mock(
+            response=mock.Mock(defer=mock.AsyncMock(),
+                               send_message=mock.AsyncMock()),
+            followup=mock.Mock(send=mock.AsyncMock()))
+        asyncio.run(bot.compare.callback(interaction, old="S45", new=None))
+        args, kwargs = interaction.response.send_message.await_args
+        self.assertIn("both", args[0])
+        self.assertTrue(kwargs["ephemeral"])
+        self.assertTrue(kwargs["suppress_embeds"])
+        interaction.response.defer.assert_not_awaited()
+
     def test_a_compare_link_gets_the_cache_buster_too(self):
         data = {"from": "2026-09", "to": "2026-10",
                 "ingested_at": "2026-11-09 20:17:35"}
