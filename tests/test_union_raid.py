@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from blablalink_union_raid import api, cli, report
+from blablalink_union_raid import api, cli, report, sheet
 from blablalink_union_raid.model import DataError, days, parse
 
 FIXTURE = Path(__file__).parent / "fixtures/season.json"
@@ -150,6 +150,56 @@ class Reports(unittest.TestCase):
         self.assertNotIn("rank", data[0])
         self.assertNotIn("compared_with", data[0])
         self.assertNotIn("previous", data[0])
+
+
+class Sheets(unittest.TestCase):
+    def test_negative_deltas_truncate_towards_zero(self):
+        members = []
+        for name, delta in (("Zero", 0), ("Half", 500_000),
+                            ("Minus", -1), ("MinusHalf", -500_000),
+                            ("Drop", -2_900_500_000),
+                            ("Gain", 2_900_500_000)):
+            members.append({
+                "openid": name, "member": name, "rank": 1, "prev_rank": 1,
+                "total": 5_000_000, "prev_total": 5_000_000,
+                "delta": delta, "level": 0, "level_change": None})
+        data = {"from": "old", "to": "new", "members": members}
+        rows = {row[0][1]: (row[0][4], row[1][4])
+                for row in sheet.compare(data).rows}
+        self.assertEqual(rows["Zero"], ("0", None))
+        self.assertEqual(rows["Half"], ("0", None))
+        self.assertEqual(rows["Minus"], ("0", None))
+        self.assertEqual(rows["MinusHalf"], ("0", None))
+        self.assertEqual(rows["Drop"], ("-2900", "red"))
+        self.assertEqual(rows["Gain"], ("+2900", "green"))
+
+    def test_four_runs_do_not_beat_a_full_three_run_member(self):
+        def entry(total, runs):
+            return {"total": total, "runs": [
+                {"run": i + 1, "damage": 1, "final_hit": False}
+                for i in range(runs)]}
+        data = {"season": "S1", "ingested_at": "t", "members": [
+            {"openid": "a", "member": "Dup4",
+             "days": {"1": entry(40, 4)}},
+            {"openid": "b", "member": "Top3",
+             "days": {"1": entry(3_000_000_000, 3)}}]}
+        rows = sheet.day(data, 1).rows
+        self.assertEqual(rows[0][0][0], 1)
+        self.assertEqual(rows[0][0][1], "Top3")
+        self.assertNotEqual(rows[0][1][2], "red")
+        self.assertEqual(rows[1][0][1], "Dup4")
+
+    def test_day_ranks_share_on_equal_damage(self):
+        def entry():
+            return {"total": 10, "runs": [
+                {"run": 1, "damage": 10, "final_hit": False}]}
+        members = [{"openid": "a", "member": "A", "days": {"1": entry()}},
+                   {"openid": "b", "member": "B", "days": {"1": entry()}},
+                   {"openid": "c", "member": "C", "days": {
+                       "1": {"total": 5, "runs": [
+                           {"run": 1, "damage": 5, "final_hit": False}]}}}]
+        self.assertEqual(sheet.ranks(members, 1),
+                         {"a": 1, "b": 1, "c": 3})
 
 
 class Cli(unittest.TestCase):

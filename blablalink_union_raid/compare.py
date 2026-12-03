@@ -51,9 +51,17 @@ class Change:
 
 
 def _ranks(members):
-    """Rank by total damage, best first. Members are already sorted."""
-    ordered = sorted(members, key=lambda m: (-m.total, m.nickname))
-    return {m.openid: (i, m) for i, m in enumerate(ordered, 1)}
+    """Rank by total damage, sharing ranks on equal damage."""
+    ordered = sorted(members, key=lambda m: (-m.total, m.nickname, m.openid))
+    ranks = {}
+    rank = 0
+    previous = None
+    for position, member in enumerate(ordered, 1):
+        if previous is None or member.total != previous:
+            rank = position
+        ranks[member.openid] = (rank, member)
+        previous = member.total
+    return ranks
 
 
 def compare(old, new):
@@ -74,7 +82,7 @@ def compare(old, new):
             prev_level=prev_member.level if prev_member else 0,
         ))
     return sorted(changes, key=lambda c: (
-        c.rank is None, c.rank or 0, c.prev_rank or 0, c.nickname))
+        c.rank is None, c.rank or 0, c.prev_rank or 0, c.nickname, c.openid))
 
 
 def _level(c):

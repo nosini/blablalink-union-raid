@@ -73,16 +73,34 @@ def day_ranking(members, number):
     """
     key = str(number)
     played = [(m, m["days"][key]) for m in members if key in m["days"]]
-    full = max((len(e["runs"]) for _, e in played), default=0)
+    full = min(3, max((len(e["runs"]) for _, e in played), default=0))
     played.sort(key=lambda p: (len(p[1]["runs"]) < full, -p[1]["total"],
-                               p[0]["member"]))
+                               p[0]["member"], p[0]["openid"]))
     return played, full
+
+
+def _day_key(entry, full):
+    return len(entry["runs"]) < full, -entry["total"]
+
+
+def _ranked(played, full):
+    """[(rank, member, entry)] in sheet order, with ties sharing a rank."""
+    ranked = []
+    rank = 0
+    previous = None
+    for position, (member, entry) in enumerate(played, 1):
+        key = _day_key(entry, full)
+        if previous is None or key != previous:
+            rank = position
+        ranked.append((rank, member, entry))
+        previous = key
+    return ranked
 
 
 def ranks(members, number):
     """openid -> rank of a day, in the order the sheet uses."""
-    return {m["openid"]: i for i, (m, _) in
-            enumerate(day_ranking(members, number)[0], 1)}
+    played, full = day_ranking(members, number)
+    return {m["openid"]: rank for rank, m, _ in _ranked(played, full)}
 
 
 def last_day(members):
@@ -98,7 +116,7 @@ def _day_sheet(data, number, before, note):
     if not played:
         raise Empty(f"No runs on day {number} of {data['season']}.")
     rows = []
-    for rank, (m, entry) in enumerate(played, 1):
+    for rank, m, entry in _ranked(played, full):
         attempts, finishers = counts(entry)
         if not before:
             sign, colour = "-", "grey"
@@ -147,17 +165,20 @@ def compare(data):
             continue
         if m["prev_rank"]:
             sign, colour = change(m["prev_rank"], m["rank"])
-            delta = f"{m['delta'] // 10**6:+}"
+            millions = (m["delta"] // 10**6 if m["delta"] >= 0
+                        else -((-m["delta"]) // 10**6))
+            delta = f"{millions:+}" if millions else "0"
         else:
             sign, colour, delta = "New!", "yellow", ""
+            millions = 0
         gain = m["level_change"]
         remark = f"Lv {m['level']}" + (f" ({gain:+})" if gain else "") \
             if m["level"] else ""
         rows.append(([m["rank"], m["member"], m["total"] // 10**6, sign,
                       delta, remark],
                      [None, None, None, colour,
-                      "green" if delta.startswith("+") else
-                      "red" if delta.startswith("-") else None, None]))
+                      "green" if millions > 0 else
+                      "red" if millions < 0 else None, None]))
     if not rows:
         raise Empty("Neither season has runs.")
     total = sum(m["total"] for m in data["members"])

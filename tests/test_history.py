@@ -70,6 +70,20 @@ class Compare(unittest.TestCase):
                           for c in compare.compare(old, new)},
                          {"A": "same", "B": "same"})
 
+    def test_equal_damage_shares_a_rank(self):
+        old = [member("a", "A", 10), member("b", "B", 10),
+               member("c", "C", 5), member("d", "D", 4)]
+        changes = {c.nickname: c for c in compare.compare(old, old)}
+        self.assertEqual([changes[name].rank for name in "ABCD"],
+                         [1, 1, 3, 4])
+
+    def test_ties_are_broken_by_openid_not_input_order(self):
+        old = [member("d", "Same", 10), member("c", "Same", 10),
+               member("b", "Same", 10), member("a", "Same", 10)]
+        new = list(reversed(old))
+        self.assertEqual([c.openid for c in compare.compare(old, new)],
+                         ["a", "b", "c", "d"])
+
     def test_matches_by_openid_so_renames_follow(self):
         old = [member("a", "Old name", 10)]
         new = [member("a", "New name", 10)]
