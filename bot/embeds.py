@@ -89,7 +89,8 @@ def table_lines(header, left, rows):
             padded = text.ljust(width) if i in left else text.rjust(width)
             out.append(paint(padded, colours[i] if colours else None))
         return "  ".join(out).rstrip()
-    return line(header, None), [line(t, r[1]) for t, r in zip(cells[1:], rows)]
+    return line(cells[0], None), [line(t, r[1])
+                                  for t, r in zip(cells[1:], rows)]
 
 
 def block(header, left, rows):
@@ -134,7 +135,7 @@ def grid(title, intro, header, left, rows, footer, reserve=0):
         current = candidate
         index += 1
     if index < len(body):
-        hidden = len(body) - index
+        hidden = len(body) - sum(len(chunk) for chunk in chunks) - len(current)
         while True:
             more = f"…and {hidden} more"
             first = not chunks
@@ -143,6 +144,11 @@ def grid(title, intro, header, left, rows, footer, reserve=0):
             if cost <= DESC_LIMIT and used + cost <= budget:
                 current = candidate
                 break
+            if not current and chunks:
+                popped = chunks.pop()
+                used -= length(popped, not chunks)
+                current = popped
+                continue
             if not current:
                 break
             current = current[:-1]
@@ -228,7 +234,7 @@ def history(data, name):
             sign, colour = change(r["before"], r["rank"])
         missed = r["attempts"] < r["full"]
         rows.append((
-            [r["season"], r["rank"] or "-", f"{r['attempts']}/{r['full']}",
+            [clip(r["season"]), r["rank"] or "-", f"{r['attempts']}/{r['full']}",
              r["damage"] // 10**6, sign,
              f"Finisher x{r['finishers']}" if r["finishers"] else
              "No runs" if r["rank"] is None else ""],
@@ -241,7 +247,7 @@ def history(data, name):
         best = min(ranked, key=lambda r: r["rank"])
         average = sum(r["rank"] for r in ranked) / len(ranked)
         intro += (f" · best rank {best['rank']} "
-                  f"({embed_text(best['season'])}) "
+                  f"({embed_text(best['season'], 64)}) "
                   f"· average {average:.1f}")
     return grid(f"{clip(name.strip(), 32)} · Union Raid history", intro + "\n",
                 HISTORY, HISTORY_LEFT, rows[:SEASONS_SHOWN],

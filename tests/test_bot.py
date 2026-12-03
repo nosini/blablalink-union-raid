@@ -278,6 +278,21 @@ class EmbedTest(unittest.TestCase):
         self.assertTrue(all(len(e.title) <= 256 for e in built))
         self.assertTrue(all(len(e.description) <= 4096 for e in built))
 
+    def test_a_tight_budget_still_counts_every_dropped_row(self):
+        rows = [([f"row{i:03d}" + "x" * 75], [None]) for i in range(52)]
+        built = embeds.grid("t" * 300, "Intro\n", ["A"], {0}, rows,
+                            "f" * 650, reserve=1043)
+        text = "\n".join(e.description or "" for e in built)
+        shown = len(re.findall(r"row\d{3}", text))
+        hidden = sum(int(n) for n in re.findall(r"…and (\d+) more", text))
+        self.assertEqual(shown + hidden, 52)
+        self.assertTrue(all(len(e.description) <= 4096 for e in built))
+        self.assertLessEqual(sum(len(e) for e in built), 6000)
+
+    def test_a_header_is_cleaned_like_its_cells(self):
+        head, _ = embeds.table_lines(["a`b"], {0}, [])
+        self.assertEqual(head, "a'b")
+
     def test_long_rankings_stay_within_discord_limits(self):
         data = wrapped(self.new)
         data["members"] = [dict(data["members"][0], member=f"m{i}" * 6,
@@ -345,6 +360,15 @@ class HistoryTest(unittest.TestCase):
         with self.assertRaises(embeds.Empty) as raised:
             embeds.history(self.data, "Nobody")
         self.assertIn("server nickname", str(raised.exception))
+
+    def test_a_long_season_name_cannot_exceed_the_embed_limits(self):
+        data = {"seasons": [{"name": "S" * 300, "ingested_at": "t",
+                             "members": self.data["seasons"][1]["members"]}]}
+        built = embeds.history(data, "Bob")
+        text = "\n".join(e.description or "" for e in built)
+        self.assertNotIn("S" * 300, text)
+        self.assertTrue(all(len(e.description) <= 4096 for e in built))
+        self.assertLessEqual(sum(len(e) for e in built), 6000)
 
     def test_only_the_caller_s_row_is_shown(self):
         text = self.plain(embeds.history(self.data, "Bob"))
