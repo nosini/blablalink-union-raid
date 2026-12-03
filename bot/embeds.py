@@ -44,10 +44,12 @@ def clean(text, width=None):
     return text if width is None else text[:width]
 
 
+MARKDOWN = re.compile(r"([\\*_~`|\[\]()<>#-])")
+
+
 def embed_text(text, width=None):
     """Plain text with Discord Markdown escaped, cut to width."""
-    text = discord.utils.escape_markdown(clean(text, width))
-    text = re.sub(r"(?<!\\)([\[\]()<>])", r"\\\1", text)
+    text = MARKDOWN.sub(r"\\\1", clean(text))
     if width is not None and len(text) > width:
         text = text[:width]
         while (len(text) - len(text.rstrip("\\"))) % 2:
@@ -101,7 +103,7 @@ def grid(title, intro, header, left, rows, footer, reserve=0):
     `reserve` is for text added to the last embed after this, such as the
     leaver field; it comes out of the message's 6000 character budget.
     """
-    title, footer = embed_text(title, TITLE_LIMIT), embed_text(footer, 2048)
+    title, footer = embed_text(title, TITLE_LIMIT), clean(footer, 2048)
     intro = plain(intro).strip()
     intro = f"{intro}\n" if intro else ""
     head, body = table_lines(header, left, rows)
@@ -259,7 +261,7 @@ def member(data):
     footer = f"Updated {data['ingested_at']}"
     if len(members) > 3:
         footer += f" · {len(members)} match, showing 3: be more specific"
-    footer = embed_text(footer, 2048)
+    footer = clean(footer, 2048)
     total_budget = TOTAL_LIMIT - len(footer)
     result = []
     for index, m in enumerate(members[:3], 1):

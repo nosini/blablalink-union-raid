@@ -150,7 +150,7 @@ class EmbedTest(unittest.TestCase):
         built = embeds.member(wrapped(
             [m for m in self.new if m.nickname == "Bob"], self.old))
         text = self.plain(built)
-        self.assertEqual(built[0].title, "Bob · 2026-10")
+        self.assertEqual(built[0].title, "Bob · 2026\\-10")
         self.assertRegex(text, r"1\s+Bob\s+2\s+5500\s+↑2")
         self.assertIn("Boss 1", text)
         self.assertIn("Lv 522", text)
@@ -169,7 +169,7 @@ class EmbedTest(unittest.TestCase):
             compare.compare(self.old, self.new), "2026-09", "2026-10"))
         built = embeds.compare(data)
         text = self.plain(built)
-        self.assertIn("Carol \\(was #2\\)", built[-1].fields[0].value)
+        self.assertIn("Carol \\(was \\#2\\)", built[-1].fields[0].value)
         self.assertRegex(text, r"1\s+Bob\s+5500\s+↑2\s+\+2900")
         self.assertRegex(text, r"Dave\s.*New!")
         self.assertRegex(text, r"Alice\s.*↓2\s+-2900")
@@ -206,6 +206,18 @@ class EmbedTest(unittest.TestCase):
             r"\u202a-\u202e\u2066-\u2069]", text))
         self.assertTrue(all((e.description or "").count("```") % 2 == 0
                             for e in built))
+
+    def test_embed_text_escapes_every_markdown_character(self):
+        source = "\\*_~`|[]()<>#-"
+        self.assertEqual(embeds.embed_text(source),
+                         "".join("\\" + ch for ch in source))
+        self.assertEqual(
+            embeds.embed_text("[**FAKE** ||sp|| ```code```](https://x)"),
+            "\\[\\*\\*FAKE\\*\\* \\|\\|sp\\|\\| \\`\\`\\`code\\`\\`\\`\\]"
+            "\\(https://x\\)")
+
+    def test_cutting_an_escape_does_not_leave_a_lone_backslash(self):
+        self.assertEqual(embeds.embed_text("aaaaa\\", 6), "aaaaa")
 
     def test_leaver_names_cannot_post_links(self):
         data = json.loads(compare.as_json(
@@ -531,6 +543,15 @@ class BotTest(unittest.TestCase):
         self.assertNotIn("\n", message)
         self.assertLessEqual(len(message), 300)
 
+    def test_reflected_4xx_text_cannot_inject_markdown_links(self):
+        message = self.fetch_error(FakeSession(
+            status=404,
+            body=b"[Click](https://example.invalid) **bold** ||sp||"))
+        self.assertNotIn("[Click](", message)
+        self.assertNotIn("**bold**", message)
+        self.assertNotIn("||sp||", message)
+        self.assertIn("\\[Click\\]\\(https://example.invalid\\)", message)
+
     def test_a_5xx_body_is_not_reflected(self):
         message = self.fetch_error(
             FakeSession(status=500, body=b"secret @everyone"))
@@ -602,7 +623,7 @@ class BotTest(unittest.TestCase):
             compare.compare(self.old, self.new), "2026-09", "2026-10"))
         built = bot.picture(sheet.compare(data))
         self.assertEqual(built.fields[0].name, "No runs this season")
-        self.assertIn("Carol \\(was #2\\)", built.fields[0].value)
+        self.assertIn("Carol \\(was \\#2\\)", built.fields[0].value)
 
 
 @unittest.skipUnless(embeds, "discord.py is not installed")

@@ -28,7 +28,6 @@ import discord
 from discord import app_commands
 
 from blablalink_union_raid import sheet
-from blablalink_union_raid.text import plain
 
 import embeds
 
@@ -104,7 +103,7 @@ async def fetch(path, timeout=None, **params):
                 return await response.json()
             if 400 <= response.status < 500:
                 text = (await response.text()).strip()
-                message = plain(text)[:300] if text else \
+                message = embeds.embed_text(text, 300) if text else \
                     f"the raid server returned HTTP {response.status}"
             else:
                 message = GENERIC
@@ -173,7 +172,7 @@ def picture(table):
     if table.gone:    # compare: who has no runs in the newer season
         result.add_field(name="No runs this season",
                          value=embeds.gone_text(table.gone), inline=False)
-    result.set_footer(text=embeds.embed_text(table.footer, 2048))
+    result.set_footer(text=embeds.clean(table.footer, 2048))
     return result
 
 
