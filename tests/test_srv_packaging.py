@@ -22,6 +22,17 @@ class PackagingTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn("PYTHONDONTWRITEBYTECODE=1", self.read(name))
 
+    def test_pip_installs_only_hashed_requirements(self):
+        bot = self.read("bot/requirements.txt")
+        self.assertIn("--hash=sha256:", bot)
+        self.assertNotIn("Pillow", bot)
+        server = self.read("requirements-server.txt")
+        self.assertIn("Pillow==13.0.0", server)
+        self.assertIn("--hash=sha256:", server)
+        for name in ("Dockerfile.server", "Dockerfile.bot"):
+            with self.subTest(name=name):
+                self.assertIn("--require-hashes", self.read(name))
+
 
 if __name__ == "__main__":
     unittest.main()

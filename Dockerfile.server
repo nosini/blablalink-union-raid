@@ -4,8 +4,10 @@ FROM python:3.11-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b5
 # font pin follows it.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-liberation=1:2.1.5-3 \
-    && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir "Pillow==13.0.0"
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements-server.txt /app/
+RUN pip install --no-cache-dir --require-hashes \
+    -r /app/requirements-server.txt
 RUN useradd --uid 10001 --no-create-home raid && mkdir /data && chown raid /data
 COPY blablalink_union_raid /app/blablalink_union_raid
 USER raid
