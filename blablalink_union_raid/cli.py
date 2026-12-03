@@ -133,20 +133,41 @@ def write_token():
     return clean_token(os.environ.get("RAID_WRITE_TOKEN"))
 
 
+def check_url(url):
+    """The server address from --url, or SystemExit for an unsafe one."""
+    parts = urllib.parse.urlsplit(url)
+    local = parts.hostname in ("127.0.0.1", "::1", "localhost")
+    if (parts.scheme not in ("http", "https") or not parts.hostname
+            or (parts.scheme == "http" and not local)
+            or parts.username is not None or parts.password is not None
+            or parts.query or parts.fragment):
+        raise SystemExit("error: --url must be an https address, or http on "
+                         "localhost")
+    try:
+        parts.port
+    except ValueError:
+        raise SystemExit("error: --url has an invalid port")
+    return url
+
+
 def send(url, method, name, token, data=None, force=False):
     """Call the server's /seasons/<name> with the write token."""
+    url = check_url(url)
+    if not name or name in (".", ".."):
+        raise SystemExit("error: invalid season name")
     request = urllib.request.Request(
-        f"{url.rstrip('/')}/seasons/{urllib.parse.quote(name)}"
+        f"{url.rstrip('/')}/seasons/{urllib.parse.quote(name, safe='')}"
         + ("?force=1" if force else ""),
         method=method, data=data,
         headers={"Authorization": f"Bearer {token}",
                  "Content-Type": "application/json"})
+    opener = urllib.request.build_opener(openbao.NoRedirect())
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            print(response.read().decode().strip())
+        with opener.open(request, timeout=60) as response:
+            print(response.read().decode(errors="replace").strip())
     except urllib.error.HTTPError as exc:
         raise SystemExit(f"error: server said {exc.code}: "
-                         f"{exc.read().decode().strip()}")
+                         f"{exc.read().decode(errors='replace').strip()}")
     except urllib.error.URLError as exc:
         raise SystemExit(f"error: can't reach {url}: {exc.reason}")
 
