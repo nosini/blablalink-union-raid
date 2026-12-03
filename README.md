@@ -4,9 +4,10 @@ Per-member Union Raid damage from [blablalink.com](https://www.blablalink.com/):
 each member's damage in every run (up to three per day), the daily total and
 the season total.
 
-No dependencies beyond Python 3.11. One optional extra: the server's
+No dependencies beyond Python 3.11. Two optional extras: the server's
 link-preview cards (below) draw their images with Pillow
-(`pip install ".[card]"`).
+(`pip install ".[card]"`), and reading the login from a browser needs
+gallery-dl (`pip install ".[browser]"`).
 
 ## Usage
 
@@ -75,7 +76,7 @@ ranking:
 # after saving each season's response as raid.json (see above)
 python -m blablalink_union_raid ingest raid.json --season 2026-10
 python -m blablalink_union_raid seasons
-python -m blablalink_union_raid compare                  # last two added
+python -m blablalink_union_raid compare                  # last two by name
 python -m blablalink_union_raid compare --from 2026-09 --to 2026-10
 python -m blablalink_union_raid compare --format csv     # or json
 ```
@@ -109,7 +110,8 @@ Carol      -    2  absent         -              -  3,000,000,000
   skipped the raid, not only one who left the union.
 - Seasons are ordered by name, with numbers compared as numbers (`2026-09`
   before `2026-10`, `S9` before `S10`), whatever order you ingest them in. The
-  default comparison is the last two; the heading of the output shows which.
+  default comparison is the last two by name; the heading of the output shows
+  which.
   Use names that sort chronologically, or pick the pair with `--from` and
   `--to`. Ingesting a name again replaces it, so a running season can be
   updated as it goes.
@@ -132,8 +134,9 @@ tier of the run. The `squad` lists the characters used (`slot`, `tid`,
 A member's **level** is the highest `lv` in their squads. The characters of a
 squad share one level (the sync level), so that is the member's level. It is
 shown as `Lv` in the season totals, as `level` in `summary-csv` and `json`,
-and stays empty for seasons ingested without squad data. `runs-csv` and `json`
-also include the squad, boss elements, boss icon and model.
+and stays empty for seasons ingested without squad data. The `json` output
+also includes the squad, boss elements and boss icon; `runs-csv` adds the
+boss model.
 
 Databases made by an earlier version are updated when opened. Runs ingested
 before that have no squad data until you ingest their file again. Runs are grouped per member in API order and
@@ -166,7 +169,7 @@ PC: push --PUT, write token--> Traefik --> api (SQLite) <--GET, read token-- bot
   `RAID_READ_TOKEN` (reading only).
 - `bot/bot.py` is the Discord bot (`Dockerfile.bot`). It connects out to
   Discord, so it needs no port. Slash commands: `/raid seasons`,
-  `/raid season`, `/raid day`, `/raid member`, `/raid compare`.
+  `/raid season`, `/raid day`, `/raid member`, `/raid compare`, `/raid me`.
 - `deploy/compose.yaml` runs both behind Traefik (`raid.${DOMAIN}.${TLD}`).
   Supply `DOMAIN`, `TLD`, `RAID_WRITE_TOKEN`, `RAID_READ_TOKEN` and
   `DISCORD_TOKEN` as environment inputs; generate the tokens with
@@ -224,7 +227,8 @@ and page come from the server's card routes, which answer the read token
 
 Drawing the image needs Pillow and a font; `Dockerfile.server` installs
 both, and `pip install ".[card]"` brings the Pillow part elsewhere.
-Without Pillow the bot sends the coloured text tables instead.
+Without Pillow the `image` and `both` styles fall back to the coloured text
+tables; `card` still posts the link, whose page then has no image.
 `RAID_CARD_FONT` can point at another monospace TrueType font, for
 nicknames the bundled one cannot draw (it has Latin scripts only).
 
