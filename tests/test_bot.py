@@ -371,6 +371,86 @@ class BotTest(unittest.TestCase):
         self.assertTrue(sent["embeds"])
         self.assertNotIn("file", sent)
 
+    def fetch_error(self, session):
+        with mock.patch.object(bot.bot, "http_session", session):
+            with self.assertRaises(embeds.Empty) as raised:
+                asyncio.run(bot.fetch("/report"))
+        return str(raised.exception)
+
+    def test_mentions_are_disabled_on_every_message(self):
+        allowed = bot.bot.allowed_mentions
+        self.assertFalse(allowed.everyone or allowed.users or allowed.roles
+                         or allowed.replied_user)
+
+    def test_an_error_message_does_not_embed_mentions(self):
+        interaction = mock.Mock(
+            response=mock.Mock(defer=mock.AsyncMock()),
+            followup=mock.Mock(send=mock.AsyncMock()))
+        with mock.patch.object(
+                bot, "fetch",
+                mock.AsyncMock(side_effect=embeds.Empty(
+                    "no season named '@everyone'"))):
+            asyncio.run(bot.show(interaction, embeds.season, "/report"))
+        args, kwargs = interaction.followup.send.await_args
+        self.assertIn("@everyone", args[0])
+        self.assertTrue(kwargs["suppress_embeds"])
+
+    def test_a_4xx_message_is_cleaned_and_cut(self):
+        message = self.fetch_error(FakeSession(
+            status=404, body=("@everyone\n\x1b[31m" + "x" * 400).encode()))
+        self.assertNotIn("\x1b", message)
+        self.assertNotIn("\n", message)
+        self.assertLessEqual(len(message), 300)
+
+    def test_a_5xx_body_is_not_reflected(self):
+        message = self.fetch_error(
+            FakeSession(status=500, body=b"secret @everyone"))
+        self.assertEqual(message, bot.GENERIC)
+
+    def test_an_empty_error_body_names_the_status(self):
+        message = self.fetch_error(FakeSession(status=404, body=b""))
+        self.assertEqual(message, "the raid server returned HTTP 404")
+
+    def test_a_timeout_and_bad_json_are_generic(self):
+        self.assertEqual(self.fetch_error(
+            FakeSession(error=asyncio.TimeoutError())), bot.GENERIC)
+        self.assertEqual(self.fetch_error(
+            FakeSession(status=200, body=b"<html>")), bot.GENERIC)
+
+    def test_autocomplete_has_a_short_timeout_and_fails_empty(self):
+        session = FakeSession(
+            body=json.dumps([{"name": "S46"}]).encode(),
+            content_type="application/json")
+        with mock.patch.object(bot.bot, "http_session", session):
+            choices = asyncio.run(bot.season_names(mock.Mock(), "S"))
+        self.assertEqual(session.options[0]["timeout"].total, 2)
+        self.assertEqual([c.value for c in choices], ["S46"])
+        with mock.patch.object(
+                bot.bot, "http_session",
+                FakeSession(error=asyncio.TimeoutError())):
+            self.assertEqual(
+                asyncio.run(bot.season_names(mock.Mock(), "S")), [])
+
+    def test_the_tree_error_handler_answers_the_user(self):
+        interaction = mock.Mock(
+            response=mock.Mock(is_done=mock.Mock(return_value=True),
+                               send_message=mock.AsyncMock()),
+            followup=mock.Mock(send=mock.AsyncMock()))
+        asyncio.run(bot.on_error(interaction, ValueError("secret")))
+        args, kwargs = interaction.followup.send.await_args
+        self.assertNotIn("secret", args[0])
+        self.assertTrue(kwargs["ephemeral"])
+        self.assertTrue(kwargs["suppress_embeds"])
+
+    def test_the_tree_error_handler_answers_before_defer(self):
+        interaction = mock.Mock(
+            response=mock.Mock(is_done=mock.Mock(return_value=False),
+                               send_message=mock.AsyncMock()),
+            followup=mock.Mock(send=mock.AsyncMock()))
+        asyncio.run(bot.on_error(interaction, ValueError("secret")))
+        interaction.response.send_message.assert_awaited_once()
+        interaction.followup.send.assert_not_awaited()
+
     def test_picture_keeps_the_list_of_leavers(self):
         data = json.loads(compare.as_json(
             compare.compare(self.old, self.new), "2026-09", "2026-10"))

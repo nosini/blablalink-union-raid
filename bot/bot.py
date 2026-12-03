@@ -28,6 +28,7 @@ import discord
 from discord import app_commands
 
 from blablalink_union_raid import sheet
+from blablalink_union_raid.text import plain
 
 import embeds
 
@@ -68,7 +69,8 @@ def check_settings():
 
 class Bot(discord.Client):
     def __init__(self):
-        super().__init__(intents=discord.Intents.none())
+        super().__init__(intents=discord.Intents.none(),
+                         allowed_mentions=discord.AllowedMentions.none())
         self.tree = app_commands.CommandTree(self)
         self.http_session = None
 
@@ -89,19 +91,26 @@ bot = Bot()
 raid = app_commands.Group(name="raid", description="Union Raid damage")
 
 
-async def fetch(path, **params):
+async def fetch(path, timeout=None, **params):
     """The server's JSON, or an Error message for the user."""
     params = {k: v for k, v in params.items() if v is not None}
     params["format"] = "json"
+    options = {"params": params, "allow_redirects": False}
+    if timeout is not None:
+        options["timeout"] = aiohttp.ClientTimeout(total=timeout)
     try:
-        async with bot.http_session.get(path, params=params,
-                                        allow_redirects=False) as response:
+        async with bot.http_session.get(path, **options) as response:
             if response.status == 200:
                 return await response.json()
-            text = (await response.text()).strip()
-    except aiohttp.ClientError:
-        text = GENERIC
-    raise embeds.Empty(text[:500])
+            if 400 <= response.status < 500:
+                text = (await response.text()).strip()
+                message = plain(text)[:300] if text else \
+                    f"the raid server returned HTTP {response.status}"
+            else:
+                message = GENERIC
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        message = GENERIC
+    raise embeds.Empty(message)
 
 
 async def show(interaction, build, path, table=None, card=None,
@@ -135,7 +144,7 @@ async def show(interaction, build, path, table=None, card=None,
             return
         await interaction.followup.send(embeds=build(data))
     except embeds.Empty as exc:
-        await interaction.followup.send(f"{exc}")
+        await interaction.followup.send(f"{exc}", suppress_embeds=True)
 
 
 async def sheet_image(query):
@@ -178,7 +187,7 @@ def card_url(params, data):
 
 async def season_names(interaction, current):
     try:
-        found = await fetch("/seasons")
+        found = await fetch("/seasons", timeout=2)
     except embeds.Empty:
         return []
     names = [s["name"] for s in reversed(found)]
@@ -192,7 +201,7 @@ async def seasons(interaction: discord.Interaction):
     try:
         found = await fetch("/seasons")
     except embeds.Empty as exc:
-        await interaction.followup.send(f"{exc}")
+        await interaction.followup.send(f"{exc}", suppress_embeds=True)
         return
     lines = [f"**{s['name']}** · {embeds.short(s['total'])} · "
              f"{s['members']} members" for s in reversed(found)]
@@ -246,6 +255,22 @@ async def me(interaction: discord.Interaction):
 
 
 bot.tree.add_command(raid)
+
+
+@bot.tree.error
+async def on_error(interaction: discord.Interaction, error: Exception):
+    """Answer a command that failed outside its own error handling."""
+    message = "Something went wrong; try again later."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(
+                message, ephemeral=True, suppress_embeds=True)
+        else:
+            await interaction.response.send_message(
+                message, ephemeral=True, suppress_embeds=True)
+    except discord.HTTPException:
+        pass
+
 
 def main():
     check_settings()
