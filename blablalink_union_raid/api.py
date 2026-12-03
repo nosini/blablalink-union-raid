@@ -93,7 +93,7 @@ def is_running(season, now):
     start = _ts(season, "start_ts")
     calc = (_ts(season, "caculate_ts") or _ts(season, "calculate_ts")
             or _ts(season, "end_ts"))
-    return 0 < start <= calc and now <= calc + DAY
+    return 0 < start <= calc and start <= now <= calc + DAY
 
 
 def browser_cookies(spec):

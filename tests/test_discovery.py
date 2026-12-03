@@ -293,6 +293,10 @@ class IsRunningTest(unittest.TestCase):
             {"start_ts": 90 * DAY, "caculate_ts": -1,
              "end_ts": 100 * DAY}, 95 * DAY))
 
+    def test_a_season_that_has_not_started_is_not_running(self):
+        self.assertFalse(is_running(
+            {"start_ts": 120 * DAY, "caculate_ts": 130 * DAY}, 100 * DAY))
+
     def test_an_end_before_the_start_is_not_running(self):
         self.assertFalse(is_running(
             {"start_ts": 90 * DAY, "end_ts": 89 * DAY}, 90 * DAY))
