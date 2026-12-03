@@ -68,7 +68,8 @@ class ReadSecretTest(unittest.TestCase):
                         "https://bao.example/path", "bao.example",
                         "https://bao.example?", "https://bao.example#",
                         "https://@bao.example", "https://bao.example:99999",
-                        "https://bao.example\n"):
+                        "https://bao.example\n", "https://bao.example ",
+                        "https://[bad"):
             with self.assertRaises(openbao.OpenBaoError):
                 openbao.read_secret(address, "t", opener, SECRET_PATH)
         self.assertEqual(opener.requests, [])

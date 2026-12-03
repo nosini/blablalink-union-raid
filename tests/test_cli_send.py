@@ -76,6 +76,9 @@ class SendTest(unittest.TestCase):
         for url in ("http://raid.example", "raid.example",
                     "https://user:pass@raid.example",
                     "https://raid.example?x=1", "https://raid.example#frag",
+                    "https://raid.example?", "https://raid.example#",
+                    "https://raid.example\n", "https://raid.example ",
+                    "https://raid.example\x00", "https://[bad",
                     "https://raid.example:99999"):
             with self.assertRaises(SystemExit):
                 cli.send(url, "DELETE", "S1", "token")

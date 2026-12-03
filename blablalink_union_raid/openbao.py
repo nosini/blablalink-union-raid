@@ -70,7 +70,11 @@ def build_opener(cafile=None):
 
 def read_secret(address, token, opener, path, mount=MOUNT, key=KEY):
     """The value of `key` in kv/<path>; errors never show a response body."""
-    url = urllib.parse.urlsplit(address)
+    try:
+        url = urllib.parse.urlsplit(address)
+    except ValueError:
+        raise OpenBaoError("BAO_ADDR must be an https address without "
+                           "credentials or a path") from None
     bad = any(ch in address for ch in "?#") \
         or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127
                for ch in address)

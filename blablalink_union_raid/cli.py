@@ -154,7 +154,14 @@ def write_token():
 
 def check_url(url):
     """The server address from --url, or SystemExit for an unsafe one."""
-    parts = urllib.parse.urlsplit(url)
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url) \
+            or "?" in url or "#" in url:
+        raise SystemExit("error: --url must be an https address, or http on "
+                         "localhost")
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        raise SystemExit("error: --url is not a valid address") from None
     local = parts.hostname in ("127.0.0.1", "::1", "localhost")
     if (parts.scheme not in ("http", "https") or not parts.hostname
             or (parts.scheme == "http" and not local)
