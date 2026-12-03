@@ -101,8 +101,8 @@ Carol      -    2  absent         -              -  3,000,000,000
   comparison) or `--no-compare` to turn it off. A single `--day` has no
   comparison, since it belongs to the season totals. `--member` only filters
   what is shown; ranks are always those of the whole union.
-- Rank is by total damage in the season, highest first. Members are matched
-  by openid, so a renamed member keeps their history and shows the new name.
+- Rank is by total damage in the season, highest first; equal damage shares
+  a rank (1, 2, 2, 4). Members are matched by openid, so a renamed member keeps their history and shows the new name.
 - `Lv` is the member's level now, with the change since the older season in
   brackets when both seasons have it (see Data).
 - `new`: wasn't in the older season. `absent`: has no runs in the newer one.
@@ -117,7 +117,8 @@ Carol      -    2  absent         -              -  3,000,000,000
   updated as it goes.
 - The history is a SQLite file at
   `~/.local/share/blablalink-union-raid/history.sqlite3` (or under
-  `$XDG_DATA_HOME`; override with `--db`), readable only by you. It holds
+  `$XDG_DATA_HOME`; override with `--db`), readable only by its owner (an
+  older, more open file is tightened when opened). It holds
   member names and openids and is deliberately outside this repository.
   Delete the file to forget everything.
 
@@ -230,7 +231,9 @@ both, and `pip install ".[card]"` brings the Pillow part elsewhere.
 Without Pillow the `image` and `both` styles fall back to the coloured text
 tables; `card` still posts the link, whose page then has no image.
 `RAID_CARD_FONT` can point at another monospace TrueType font, for
-nicknames the bundled one cannot draw (it has Latin scripts only).
+nicknames the bundled one cannot draw (it has Latin scripts only). If that
+file is missing, the card routes report that the image can't be drawn
+rather than falling back to the bundled font.
 
 ### Write token from OpenBao (optional)
 
