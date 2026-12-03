@@ -140,7 +140,7 @@ class CardTest(unittest.TestCase):
             page = card.page(self.table, "https://raid.example", {})
         self.assertNotIn("og:image", page)
         self.assertNotIn("<img", page)
-        self.assertNotIn('"type": 12', page)
+        self.assertNotIn('"type":12', page)
         self.assertIn('content="https://raid.example/card"', page)
         self.assertNotIn("/card?", page)
 

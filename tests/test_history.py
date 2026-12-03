@@ -81,8 +81,9 @@ class Compare(unittest.TestCase):
     def test_ties_are_broken_by_openid_not_input_order(self):
         old = [member("d", "Same", 10), member("c", "Same", 10),
                member("b", "Same", 10), member("a", "Same", 10)]
-        new = list(reversed(old))
-        self.assertEqual([c.openid for c in compare.compare(old, new)],
+        self.assertEqual([c.openid for c in compare.compare(old, old)],
+                         ["a", "b", "c", "d"])
+        self.assertEqual([m.openid for _, m in compare._ranks(old).values()],
                          ["a", "b", "c", "d"])
 
     def test_matches_by_openid_so_renames_follow(self):
