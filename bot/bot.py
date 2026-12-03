@@ -189,7 +189,7 @@ def card_url(params, data):
 async def season_names(interaction, current):
     try:
         found = await fetch("/seasons", timeout=2)
-    except embeds.Empty:
+    except Exception:
         return []
     names = [s["name"] for s in reversed(found)]
     return [app_commands.Choice(name=n, value=n) for n in names

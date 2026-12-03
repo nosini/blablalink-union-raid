@@ -77,8 +77,8 @@ def table_lines(header, left, rows):
 
     Each row is (cells, colours per cell); widths come from the plain text.
     """
-    cells = [[clean(c) for c in header]] \
-        + [[clean(c) for c in r[0]] for r in rows]
+    cells = [[clean(c).replace("`", "'") for c in header]] \
+        + [[clean(c).replace("`", "'") for c in r[0]] for r in rows]
     widths = [max(len(row[i]) for row in cells) for i in range(len(header))]
 
     def line(texts, colours):

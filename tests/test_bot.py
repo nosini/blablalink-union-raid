@@ -165,7 +165,7 @@ class EmbedTest(unittest.TestCase):
         self.assertRegex(text, r"Alice\s.*↓2\s+-2900")
 
     def hostile(self, data):
-        bad = "\x1b[1;41mRed\x9b31m\n\u202eFake`"
+        bad = "\x1b[1;41mRed\x9b31m\n\u202eFake```"
         for member in data["members"]:
             member["member"] = bad
             for entry in member["days"].values():
@@ -194,6 +194,8 @@ class EmbedTest(unittest.TestCase):
         self.assertIsNone(re.search(
             r"[\x00-\x09\x0b-\x1a\x1c-\x1f\x7f-\x9f"
             r"\u202a-\u202e\u2066-\u2069]", text))
+        self.assertTrue(all((e.description or "").count("```") % 2 == 0
+                            for e in built))
 
     def test_leaver_names_cannot_post_links(self):
         data = json.loads(compare.as_json(
@@ -544,6 +546,10 @@ class BotTest(unittest.TestCase):
         with mock.patch.object(
                 bot.bot, "http_session",
                 FakeSession(error=asyncio.TimeoutError())):
+            self.assertEqual(
+                asyncio.run(bot.season_names(mock.Mock(), "S")), [])
+        with mock.patch.object(bot, "fetch",
+                               mock.AsyncMock(side_effect=RuntimeError("boom"))):
             self.assertEqual(
                 asyncio.run(bot.season_names(mock.Mock(), "S")), [])
 
