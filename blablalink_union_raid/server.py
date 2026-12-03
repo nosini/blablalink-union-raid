@@ -282,12 +282,23 @@ def make_handler(store, lock, write_token, read_token):
     return Handler
 
 
+def _token(name):
+    value = os.environ.get(name, "")
+    if not value or not value.isascii() or not value.isprintable() \
+            or any(char.isspace() for char in value):
+        raise SystemExit(f"error: set {name} to a printable ASCII token")
+    return value
+
+
 def main():
-    write_token = os.environ["RAID_WRITE_TOKEN"]
-    read_token = os.environ["RAID_READ_TOKEN"]
+    write_token = _token("RAID_WRITE_TOKEN")
+    read_token = _token("RAID_READ_TOKEN")
     if write_token == read_token:
         raise SystemExit("RAID_WRITE_TOKEN and RAID_READ_TOKEN must differ")
-    store = Store(os.environ["RAID_DB"])
+    path = os.environ.get("RAID_DB", "")
+    if not path.strip():
+        raise SystemExit("error: set RAID_DB")
+    store = Store(path)
     # Handlers run in other threads; the lock serialises every use.
     store.db.close()
     store.db = sqlite3.connect(store.path, check_same_thread=False)
