@@ -6,13 +6,14 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from . import compare as comparison
 from . import openbao, report
-from .api import ApiError, Client
+from .api import ApiError, Client, is_running, newest_season, season_list
 from .history import HistoryError, Store
 from .model import DataError, parse
 
@@ -42,12 +43,46 @@ def load(path):
     return data
 
 
+def choose_season(season_id=None, now=None):
+    """(season id or None, whether it is running) for --season-id, or for
+    the newest season without one.
+
+    A running season has to be read like the website does, with the
+    current-season request; the past-season request has no runs for it yet.
+    Without the season list, a given id is read as a past season and no id
+    as the current season.
+    """
+    now = time.time() if now is None else now
+    try:
+        seasons = season_list()
+    except ApiError as exc:
+        print(f"warning: {exc}", file=sys.stderr)
+        return season_id, season_id is None
+    if season_id is None:
+        season = newest_season(seasons, now)
+        if season is None:
+            return None, True
+    else:
+        season = next((s for s in seasons
+                       if str(s["id"]) == str(season_id)), None)
+        if season is None:
+            return str(season_id), False
+    return str(season["id"]), is_running(season, now)
+
+
+def fetch_season(args, client, season_id=None):
+    """(season id or None, the raw responses) of the chosen season."""
+    season_id, running = choose_season(season_id)
+    if running:
+        result = client.current_season(args.guild_id, args.area_id, args.openid)
+    else:
+        result = client.past_season(args.guild_id, args.area_id, season_id)
+    return season_id, result
+
+
 def cmd_fetch(args):
     client = Client(args.cookies, browser=args.cookies_from_browser)
-    if args.season_id:
-        result = client.past_season(args.guild_id, args.area_id, args.season_id)
-    else:
-        result = client.current_season(args.guild_id, args.area_id, args.openid)
+    _, result = fetch_season(args, client, args.season_id)
     text = json.dumps(result, indent=2, ensure_ascii=False)
     if args.output:
         with open(args.output, "w", encoding="utf-8") as stream:
@@ -77,6 +112,13 @@ def season_name(season_id):
     """S46 for the season id 1000046: the id is 1000000 plus the number."""
     if season_id.isdigit() and int(season_id) > 1_000_000:
         return f"S{int(season_id) - 1_000_000}"
+    return None
+
+
+def season_id_of(name):
+    """1000046 for the name S46; None for other names."""
+    if name and name[:1] in "sS" and name[1:].isdigit() and int(name[1:]):
+        return str(1_000_000 + int(name[1:]))
     return None
 
 
@@ -110,16 +152,14 @@ def send(url, method, name, token, data=None, force=False):
 
 
 def cmd_push(args):
-    name = args.season or season_name(args.season_id or "")
-    if not name:
-        raise SystemExit("error: give --season (a past season's name is "
-                         "taken from its --season-id, e.g. S46)")
     token = write_token()  # before any fetching: a login may open a browser
     client = Client(args.cookies, browser=args.cookies_from_browser)
-    if args.season_id:
-        result = client.past_season(args.guild_id, args.area_id, args.season_id)
-    else:
-        result = client.current_season(args.guild_id, args.area_id, args.openid)
+    season_id, result = fetch_season(
+        args, client, args.season_id or season_id_of(args.season))
+    name = args.season or season_name(season_id or "")
+    if not name:
+        raise SystemExit("error: couldn't tell which season this is; give "
+                         "--season, e.g. S47")
     if not any(m.runs for m in parse(result_data(result))):
         # Expected between seasons; a timer should not fail for it.
         print(f"no runs yet for {name}; nothing pushed")
@@ -251,7 +291,8 @@ def build_parser():
     fetch.add_argument("--guild-id", help="default: your own union")
     fetch.add_argument("--area-id", type=int, help="default: your own union")
     fetch.add_argument("--openid", help="your openid, if the API asks for it")
-    fetch.add_argument("--season-id", help="a past season; omit for the current")
+    fetch.add_argument("--season-id", help="e.g. 1000047 for S47; default: "
+                       "the newest season")
     fetch.add_argument("-o", "--output", help="write JSON here, not to stdout")
     fetch.set_defaults(func=cmd_fetch)
 
@@ -260,12 +301,14 @@ def build_parser():
         "(token in RAID_WRITE_TOKEN; run it from cron or a timer)")
     push.add_argument("--url", required=True, help="e.g. https://raid.example")
     push.add_argument("--season", help="name to store it under, e.g. S47; "
-                      "default for --season-id 1000046 is S46")
+                      "a name like S47 also picks that season; default: "
+                      "the season's own name")
     login(push)
     push.add_argument("--guild-id", help="default: your own union")
     push.add_argument("--area-id", type=int, help="default: your own union")
     push.add_argument("--openid", help="your openid, if the API asks for it")
-    push.add_argument("--season-id", help="a past season; omit for the current")
+    push.add_argument("--season-id", help="e.g. 1000047 for S47; default: "
+                      "the one --season names, or the newest season")
     push.add_argument("--force", action="store_true",
                       help="replace a stored season even when this has far "
                       "fewer runs than it")

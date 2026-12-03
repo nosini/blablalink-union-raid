@@ -55,10 +55,10 @@ tool says it can't find them; they appear in the payload of the requests
 above (Network tab):
 
 ```sh
-# current season
+# the newest season
 python -m blablalink_union_raid fetch --cookies cookies.txt \
   --guild-id GUILD --area-id AREA --openid 29080-123… -o raid.json
-# a past season
+# another season (1000046 is S46)
 python -m blablalink_union_raid fetch --cookies cookies.txt \
   --guild-id GUILD --area-id AREA --season-id SEASON -o raid.json
 python -m blablalink_union_raid report raid.json
@@ -181,7 +181,11 @@ the member list).
 Name seasons by their number, not by month: they run about every three
 weeks, so two can fall in one month. The season id is 1000000 plus the
 number (`1000046` is S46), and `push --season-id 1000046` names it `S46` by
-itself. For the running season give `--season S47`. `remove --season NAME`
+itself; `--season S46` picks the same season. Without either, `push` takes
+the newest season. While a season runs, and until a day after its results
+are calculated, the website reads it with a different request than a
+finished one; `push` and `fetch` look this up in the website's season list
+and do the same. `remove --season NAME`
 deletes a season from the server; pushing a name again replaces it, unless
 the new data has no runs (`push` then says so and sends nothing, and the
 server refuses it too) or less than half the stored runs (`push --force`
@@ -262,11 +266,11 @@ answered. Store the token once with, for example,
 `bao kv put -mount=kv apps/union-raid/production RAID_WRITE_TOKEN=…`
 (adding keys to an existing secret needs `kv patch`, or `put` with all keys).
 
-On the PC, run this from a timer or cron (it re-sends the running season,
-replacing the stored copy):
+On the PC, run this from a timer or cron (it re-sends the newest season,
+replacing the stored copy, and moves on to the next season by itself):
 
 ```sh
 RAID_WRITE_TOKEN=… python -m blablalink_union_raid push \
-  --url https://raid.example.org --season S47 --cookies cookies.txt \
+  --url https://raid.example.org --cookies cookies.txt \
   --guild-id GUILD --area-id AREA --openid 29080-123…
 ```

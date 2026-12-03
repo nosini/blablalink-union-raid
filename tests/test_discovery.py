@@ -11,7 +11,8 @@ import unittest
 from unittest import mock
 
 from blablalink_union_raid import cli
-from blablalink_union_raid.cli import clean_token, season_name
+from blablalink_union_raid.cli import (choose_season, clean_token,
+                                       season_id_of, season_name)
 from blablalink_union_raid.api import ApiError, Client, browser_cookies
 
 
@@ -95,26 +96,110 @@ class SeasonNameTest(unittest.TestCase):
         for other in ("", "46", "abc", "1000000"):
             self.assertIsNone(season_name(other))
 
+    def test_id_comes_from_the_name(self):
+        self.assertEqual(season_id_of("S47"), "1000047")
+        self.assertEqual(season_id_of("s9"), "1000009")
+        for other in (None, "", "S", "S0", "2026-10", "47", "Sx"):
+            self.assertIsNone(season_id_of(other))
+
+
+DAY = 24 * 60 * 60
+# Like the website's list: S46 is over, S47 has started.
+SEASONS = [
+    {"id": 1000046, "start_ts": 1 * DAY, "end_ts": 7 * DAY,
+     "caculate_ts": 10 * DAY},
+    {"id": 1000047, "start_ts": 20 * DAY, "end_ts": 26 * DAY,
+     "caculate_ts": 29 * DAY},
+    {"id": 1000048, "start_ts": 40 * DAY, "end_ts": 46 * DAY,
+     "caculate_ts": 49 * DAY},
+]
+
+
+class ChooseSeasonTest(unittest.TestCase):
+    def choose(self, season_id, now, seasons=SEASONS):
+        with mock.patch.object(cli, "season_list", return_value=seasons):
+            return choose_season(season_id, now)
+
+    def test_a_running_season_is_read_as_the_current_one(self):
+        self.assertEqual(self.choose("1000047", 21 * DAY), ("1000047", True))
+        # The website keeps it current until a day after the calculation.
+        self.assertEqual(self.choose("1000047", 30 * DAY),
+                         ("1000047", True))
+
+    def test_a_finished_season_is_read_as_a_past_one(self):
+        self.assertEqual(self.choose("1000046", 21 * DAY), ("1000046", False))
+        self.assertEqual(self.choose("1000047", 30 * DAY + 1),
+                         ("1000047", False))
+
+    def test_without_an_id_the_newest_started_season(self):
+        self.assertEqual(self.choose(None, 21 * DAY), ("1000047", True))
+        self.assertEqual(self.choose(None, 35 * DAY), ("1000047", False))
+        self.assertEqual(self.choose(None, 0), (None, True))
+
+    def test_an_unlisted_id_is_read_as_a_past_season(self):
+        self.assertEqual(self.choose("7", 21 * DAY), ("7", False))
+
+    def test_without_the_list_the_old_behaviour(self):
+        err = io.StringIO()
+        with mock.patch.object(cli, "season_list",
+                               side_effect=ApiError("no list")), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(choose_season("1000047", 21 * DAY),
+                             ("1000047", False))
+            self.assertEqual(choose_season(None, 21 * DAY), (None, True))
+        self.assertIn("no list", err.getvalue())
+
 
 class PushTest(unittest.TestCase):
-    def run_push(self, response):
+    def run_push(self, response, *options, now=21 * DAY):
+        calls = []
+
         class Fetching(Client):
             def __init__(self, *args, **kwargs):
                 pass
 
             def current_season(self, *args):
+                calls.append(("current",))
+                return response
+
+            def past_season(self, guild_id, area_id, season_id):
+                calls.append(("past", season_id))
                 return response
 
         args = cli.build_parser().parse_args([
-            "push", "--url", "http://x", "--season", "S47",
+            "push", "--url", "http://x", *(options or ("--season", "S47")),
             "--cookies-from-browser", "brave"])
         out = io.StringIO()
         with mock.patch.object(cli, "Client", Fetching), \
+                mock.patch.object(cli, "season_list", return_value=SEASONS), \
+                mock.patch.object(cli.time, "time", return_value=now), \
                 mock.patch.object(cli, "send") as send, \
                 mock.patch.dict(os.environ, {"RAID_WRITE_TOKEN": "t"}), \
                 contextlib.redirect_stdout(out):
             cli.cmd_push(args)
+        self.calls = calls
         return send, out.getvalue()
+
+    def season(self):
+        return {"GetUnionRaidData": cli.load(
+            Path(__file__).parent / "fixtures" / "season.json")}
+
+    def test_the_running_season_by_id_uses_the_current_request(self):
+        send, _ = self.run_push(self.season(), "--season-id", "1000047")
+        self.assertEqual(self.calls, [("current",)])
+        self.assertEqual(send.call_args[0][2], "S47")
+
+    def test_a_name_picks_its_season(self):
+        self.run_push(self.season(), "--season", "S47")
+        self.assertEqual(self.calls, [("current",)])
+        # Once S48 has started, S47 is a past season.
+        self.run_push(self.season(), "--season", "S47", now=41 * DAY)
+        self.assertEqual(self.calls, [("past", "1000047")])
+
+    def test_without_a_name_the_newest_season(self):
+        send, _ = self.run_push(self.season(), "--force", now=41 * DAY)
+        self.assertEqual(self.calls, [("current",)])
+        self.assertEqual(send.call_args[0][2], "S48")
 
     def test_empty_season_is_not_sent_and_does_not_fail(self):
         send, text = self.run_push({"GetUnionRaidData": {

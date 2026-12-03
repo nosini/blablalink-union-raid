@@ -13,6 +13,11 @@ import urllib.request
 
 API = "https://api.blablalink.com/api/game/proxy/Game"
 NOT_LOGGED_IN = 300001
+# The website's list of Union Raid seasons, its /raid/raid_list.json. The
+# site's getIngameResourceUrl hashes that path into this one. It is public.
+SEASON_LIST = ("https://sg-tools-cdn.blablalink.com/"
+               "rm-58/a7f993363fe3e2df8a4a7e579decc872.json")
+DAY = 24 * 60 * 60
 
 
 class ApiError(RuntimeError):
@@ -25,6 +30,41 @@ def short_openid(openid):
 
 
 DOMAIN = ".blablalink.com"
+
+
+def season_list(timeout=30):
+    """The seasons, each with its `id`, `start_ts` and `caculate_ts`."""
+    try:
+        with urllib.request.urlopen(SEASON_LIST, timeout=timeout) as response:
+            seasons = json.load(response)
+    except (OSError, ValueError) as exc:
+        raise ApiError(f"can't read the season list: {exc}") from None
+    if not isinstance(seasons, list):
+        raise ApiError("can't read the season list: it isn't a list")
+    return [s for s in seasons if isinstance(s, dict) and s.get("id")]
+
+
+def _ts(season, key):
+    try:
+        return int(season.get(key))
+    except (TypeError, ValueError):
+        return 0
+
+
+def newest_season(seasons, now):
+    """The season that started last, or None."""
+    started = [s for s in seasons if 0 < _ts(s, "start_ts") <= now]
+    return max(started, key=lambda s: _ts(s, "start_ts"), default=None)
+
+
+def is_running(season, now):
+    """Whether the website still shows this season as the current one.
+
+    It does from the start until a day after the results are calculated,
+    and reads it with GetUnionRaidData then; GetUnionRaidDataOfGuildSeason
+    has no runs for it until that time.
+    """
+    return _ts(season, "start_ts") <= now <= _ts(season, "caculate_ts") + DAY
 
 
 def browser_cookies(spec):
