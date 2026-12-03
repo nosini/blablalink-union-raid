@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+import http.client
 import io
 import json
 import os
@@ -63,7 +64,10 @@ class ReadSecretTest(unittest.TestCase):
     def test_http_is_refused_before_any_request(self):
         opener = Opener(secret(RAID_WRITE_TOKEN="x"))
         for address in ("http://bao.example:8200", "https://u:p@bao.example",
-                        "https://bao.example/path", "bao.example"):
+                        "https://bao.example/path", "bao.example",
+                        "https://bao.example?", "https://bao.example#",
+                        "https://@bao.example", "https://bao.example:99999",
+                        "https://bao.example\n"):
             with self.assertRaises(openbao.OpenBaoError):
                 openbao.read_secret(address, "t", opener, SECRET_PATH)
         self.assertEqual(opener.requests, [])
@@ -90,6 +94,7 @@ class ReadSecretTest(unittest.TestCase):
     def test_the_error_lists_key_names_but_never_values(self):
         cases = ((secret(RAID_READ_TOKEN="topsecret"), "missing"),
                  (secret(RAID_WRITE_TOKEN="", OTHER="topsecret"), "empty"),
+                 (secret(RAID_WRITE_TOKEN="   "), "empty"),
                  (secret(RAID_WRITE_TOKEN=5), "int"),
                  (secret(**{"RAID_WRITE_TOKEN ": "topsecret"}), "missing"))
         for body, kind in cases:
@@ -106,6 +111,20 @@ class ReadSecretTest(unittest.TestCase):
         with self.assertRaises(openbao.OpenBaoError):
             openbao.read_secret(ADDRESS, "t", Opener(error=OSError("down")),
                                 SECRET_PATH)
+
+    def test_a_deleted_secret_is_an_error(self):
+        for body in ({"data": {"data": None}}, {"data": {"data": []}},
+                     {"data": None}, []):
+            with self.assertRaises(openbao.OpenBaoError):
+                openbao.read_secret(ADDRESS, "t", Opener(body), SECRET_PATH)
+
+    def test_a_malformed_http_answer_never_shows_its_line(self):
+        for error in (http.client.BadStatusLine("SECRET"),
+                      http.client.IncompleteRead(b"SECRET")):
+            with self.assertRaises(openbao.OpenBaoError) as raised:
+                openbao.read_secret(ADDRESS, "t", Opener(error=error),
+                                    SECRET_PATH)
+            self.assertNotIn("SECRET", str(raised.exception))
 
 
 class WriteTokenTest(unittest.TestCase):
@@ -146,10 +165,21 @@ class WriteTokenTest(unittest.TestCase):
                                          "--season", "S47"]):
                 with self.assertRaises(openbao.OpenBaoError):
                     openbao.write_token(environ, Opener(), execute)
-            python, argv = execute.call_args[0]
+            python, argv, child = execute.call_args[0]
             self.assertEqual(argv[:3], [python, helper.name, "--"])
             self.assertEqual(argv[3:], [python, "-m", "blablalink_union_raid",
                                         "push", "--season", "S47"])
+            self.assertEqual(child[openbao.STARTED], "1")
+
+    def test_a_helper_that_does_not_set_a_session_is_not_rerun(self):
+        with tempfile.NamedTemporaryFile() as helper:
+            execute = mock.Mock()
+            environ = {openbao.HELPER: helper.name,
+                       openbao.PATH: SECRET_PATH, openbao.STARTED: "1"}
+            with self.assertRaises(openbao.OpenBaoError) as raised:
+                openbao.write_token(environ, Opener(), execute)
+            execute.assert_not_called()
+        self.assertIn("BAO_ADDR", str(raised.exception))
 
     def test_a_tilde_in_the_helper_path_is_expanded(self):
         with tempfile.TemporaryDirectory() as home:

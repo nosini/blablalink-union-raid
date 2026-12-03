@@ -18,6 +18,7 @@ tool starts itself under it when it has no session yet. The OIDC code is not
 copied here, so a fix to the login applies to both.
 """
 
+import http.client
 import json
 import os
 import re
@@ -30,6 +31,7 @@ import urllib.request
 SWITCHES = ("BLABLALINK_UNION_RAID", "BLABLALINK-UNION-RAID")
 HELPER = "BLABLALINK_UNION_RAID_OPENBAO_SESSION"
 PATH = "BLABLALINK_UNION_RAID_OPENBAO_PATH"
+STARTED = "_BLABLALINK_UNION_RAID_OPENBAO_STARTED"
 MOUNT = "kv"
 KEY = "RAID_WRITE_TOKEN"
 
@@ -66,15 +68,21 @@ def build_opener(cafile=None):
 def read_secret(address, token, opener, path, mount=MOUNT, key=KEY):
     """The value of `key` in kv/<path>; errors never show a response body."""
     url = urllib.parse.urlsplit(address)
-    if (url.scheme != "https" or not url.hostname or url.username
-            or url.password or url.path not in ("", "/") or url.query
-            or url.fragment):
+    bad = any(ch in address for ch in "?#") \
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127
+               for ch in address)
+    if (url.scheme != "https" or not url.hostname or url.username is not None
+            or url.password is not None or url.path not in ("", "/") or bad):
         raise OpenBaoError("BAO_ADDR must be an https address without "
                            "credentials or a path")
+    try:
+        url.port
+    except ValueError:
+        raise OpenBaoError("BAO_ADDR has an invalid port") from None
     if not re.fullmatch(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*", path):
         raise OpenBaoError("invalid secret path")
     request = urllib.request.Request(
-        f"{address.rstrip('/')}/v1/{mount}/data/{path}",
+        f"https://{url.netloc}/v1/{mount}/data/{path}",
         headers={"X-Vault-Token": token})
     try:
         with opener.open(request, timeout=30) as response:
@@ -85,21 +93,25 @@ def read_secret(address, token, opener, path, mount=MOUNT, key=KEY):
                  "lack access (run the helper with --logout, then retry)",
             404: f"no secret at {mount}/{path}"}.get(
                 exc.code, f"OpenBao read failed (HTTP {exc.code})")) from None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError,
+            http.client.HTTPException):
         raise OpenBaoError("OpenBao read failed: connection or response "
                            "problem") from None
+    if not isinstance(data, dict):
+        raise OpenBaoError("OpenBao read failed: unexpected response")
     value = data.get(key)
     if not isinstance(value, str) or not value.strip():
         # Key names and the value's type are safe to show; the values are not.
         found = ", ".join(repr(name) for name in sorted(data)) or "none"
         kind = "missing" if key not in data else (
-            "empty" if value == "" else type(value).__name__)
+            "empty" if isinstance(value, str) and not value.strip()
+            else type(value).__name__)
         raise OpenBaoError(f"{mount}/{path} has no usable {key} ({kind}); "
                            f"keys found: {found}")
     return value
 
 
-def start_session(environ, execute=os.execv):
+def start_session(environ, execute=None):
     """Replace this process by the same command under the login helper."""
     helper = environ.get(HELPER)
     if not helper:
@@ -112,12 +124,18 @@ def start_session(environ, execute=os.execv):
     if not os.path.isfile(helper):
         raise OpenBaoError(f"no OpenBao session, and {HELPER} is not a "
                            f"file: {helper}")
+    if environ.get(STARTED):
+        raise OpenBaoError("OpenBao session helper did not set BAO_ADDR "
+                           "and BAO_TOKEN")
     python = sys.executable
-    execute(python, [python, helper, "--", python, "-m",
-                     "blablalink_union_raid", *sys.argv[1:]])
+    child = dict(environ)
+    child[STARTED] = "1"
+    (execute or os.execve)(
+        python, [python, helper, "--", python, "-m",
+                 "blablalink_union_raid", *sys.argv[1:]], child)
 
 
-def write_token(environ=os.environ, opener=None, execute=os.execv):
+def write_token(environ=os.environ, opener=None, execute=None):
     """The write token from OpenBao, signing in first if there is no session."""
     path = environ.get(PATH)
     if not path:  # before any login
