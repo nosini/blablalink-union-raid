@@ -15,6 +15,7 @@ from unittest import mock
 from blablalink_union_raid import card, report, sheet
 from blablalink_union_raid.cli import load
 from blablalink_union_raid.model import parse
+from blablalink_union_raid.server import brief
 
 try:
     from PIL import Image
@@ -29,7 +30,7 @@ def wrapped(members, previous=None):
             "compared_with": "2026-09" if previous else None,
             "members": json.loads(report.as_json(
                 members, None, previous, "2026-09" if previous else "")),
-            "previous_members": json.loads(report.as_json(previous or []))}
+            "previous_members": brief(previous or [])}
 
 
 def season(number_of_rows):

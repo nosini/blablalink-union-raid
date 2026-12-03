@@ -37,6 +37,8 @@ class Model(unittest.TestCase):
         rows = DATA["data"]
         self.assertEqual(len(parse(rows)), 3)
         self.assertEqual(len(parse(DATA)), 3)
+        fetched = {"GetUnionRaidData": DATA, "GetUnionRaidLevelInfo": {}}
+        self.assertEqual(len(parse(fetched)), 3)
 
     def test_boss_name_language_and_fallback(self):
         self.assertEqual(parse(DATA, "ja")[0].runs[0].boss_name, "ボス1")

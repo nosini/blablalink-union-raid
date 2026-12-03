@@ -111,6 +111,9 @@ def boss_name(localvalues, lang="en"):
     return "Unknown Boss"
 
 
+FETCH_KEYS = ("GetUnionRaidData", "GetUnionRaidDataOfGuildSeason")
+
+
 def find_rows(data):
     """Return the `participate_data` list from an API response or its data."""
     if isinstance(data, dict):
@@ -118,6 +121,9 @@ def find_rows(data):
             return data["participate_data"]
         if isinstance(data.get("data"), dict):
             return find_rows(data["data"])
+        for key in FETCH_KEYS:
+            if isinstance(data.get(key), dict):
+                return find_rows(data[key])
     raise DataError("no 'participate_data' list found; expected the response "
                     "of GetUnionRaidData or GetUnionRaidDataOfGuildSeason")
 

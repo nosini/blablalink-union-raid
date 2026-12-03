@@ -399,12 +399,16 @@ class ServerTest(unittest.TestCase):
     def test_the_compare_json_carries_the_cache_buster(self):
         """The card link needs `v`; a compare has no single season time."""
         self.two_seasons()
+        self.store.db.execute(
+            "UPDATE seasons SET ingested_at = '2026-11-09 20:00:00' "
+            "WHERE name = '2026-09'")
+        self.store.db.execute(
+            "UPDATE seasons SET ingested_at = '2026-11-10 20:00:00' "
+            "WHERE name = '2026-10'")
+        self.store.db.commit()
         changes = json.loads(self.call(
             "GET", "/compare?format=json", "r-token")[1])
-        seasons = {s["name"]: s["ingested_at"] for s in json.loads(
-            self.call("GET", "/seasons?format=json", "r-token")[1])}
-        self.assertEqual(changes["ingested_at"],
-                         max(seasons["2026-09"], seasons["2026-10"]))
+        self.assertEqual(changes["ingested_at"], "2026-11-10 20:00:00")
 
     @unittest.skipUnless(Image, "Pillow is not installed")
     def test_a_broken_font_answers_500_for_the_image_only(self):
