@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -130,6 +131,19 @@ class DiscoveryTest(unittest.TestCase):
         with self.assertRaises(ApiError):
             FakeClient(None).current_season()
 
+    def test_a_missing_area_is_an_error(self):
+        with self.assertRaises(ApiError):
+            FakeClient({"guild_id": 42}).current_season()
+
+    def test_bad_api_answers_are_clean_errors(self):
+        for body in (b"<html>", b"null", b"[]"):
+            client = Client.__new__(Client)
+            client.timeout = 1
+            client.opener = mock.Mock()
+            client.opener.open.return_value = io.BytesIO(body)
+            with self.assertRaises(ApiError):
+                client.call("GetMyGuildInfo", {})
+
 
 class BrowserCookiesTest(unittest.TestCase):
     def load(self, cookies):
@@ -155,6 +169,16 @@ class BrowserCookiesTest(unittest.TestCase):
         with self.assertRaises(ApiError):
             self.load([])
 
+    def test_a_locked_browser_database_is_an_error(self):
+        module = types.ModuleType("gallery_dl.cookies")
+        module.load_cookies = mock.Mock(
+            side_effect=sqlite3.OperationalError("locked"))
+        with mock.patch.dict(sys.modules, {
+                "gallery_dl": types.ModuleType("gallery_dl"),
+                "gallery_dl.cookies": module}):
+            with self.assertRaises(ApiError):
+                browser_cookies("brave")
+
 
 class TokenTest(unittest.TestCase):
     def test_paste_framing_is_removed(self):
@@ -170,13 +194,13 @@ class SeasonNameTest(unittest.TestCase):
     def test_name_comes_from_the_season_id(self):
         self.assertEqual(season_name("1000046"), "S46")
         self.assertEqual(season_name("1000009"), "S9")
-        for other in ("", "46", "abc", "1000000"):
+        for other in ("", "46", "abc", "1000000", "10000²"):
             self.assertIsNone(season_name(other))
 
     def test_id_comes_from_the_name(self):
         self.assertEqual(season_id_of("S47"), "1000047")
         self.assertEqual(season_id_of("s9"), "1000009")
-        for other in (None, "", "S", "S0", "2026-10", "47", "Sx"):
+        for other in (None, "", "S", "S0", "2026-10", "47", "Sx", "S²"):
             self.assertIsNone(season_id_of(other))
 
 

@@ -123,14 +123,17 @@ def clean_token(value):
 
 def season_name(season_id):
     """S46 for the season id 1000046: the id is 1000000 plus the number."""
-    if season_id.isdigit() and int(season_id) > 1_000_000:
-        return f"S{int(season_id) - 1_000_000}"
+    text = str(season_id or "")
+    if text.isascii() and text.isdigit() and int(text) > 1_000_000:
+        return f"S{int(text) - 1_000_000}"
     return None
 
 
 def season_id_of(name):
     """1000046 for the name S46; None for other names."""
-    if name and name[:1] in "sS" and name[1:].isdigit() and int(name[1:]):
+    if (isinstance(name, str) and name[:1] in "sS"
+            and name[1:].isascii() and name[1:].isdigit()
+            and int(name[1:])):
         return str(1_000_000 + int(name[1:]))
     return None
 

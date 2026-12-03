@@ -16,6 +16,7 @@ from blablalink_union_raid import cli
 class Recorder(BaseHTTPRequestHandler):
     requests = []
     redirect = False
+    body = b"ok\n"
 
     def do_GET(self):
         self.record()
@@ -36,7 +37,7 @@ class Recorder(BaseHTTPRequestHandler):
             self.send_header("Location", "/redirected")
             self.end_headers()
             return
-        body = b"ok\n"
+        body = type(self).body
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -50,6 +51,7 @@ class SendTest(unittest.TestCase):
     def setUp(self):
         Recorder.requests = []
         Recorder.redirect = False
+        Recorder.body = b"ok\n"
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Recorder)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.httpd.server_port}"
@@ -81,6 +83,10 @@ class SendTest(unittest.TestCase):
     def test_http_on_loopback_is_allowed(self):
         cli.send(self.base, "DELETE", "S1", "token")
         self.assertEqual(Recorder.requests[0][1], "/seasons/S1")
+
+    def test_a_non_utf8_answer_does_not_crash(self):
+        Recorder.body = b"\xff\xfe"
+        cli.send(self.base, "DELETE", "S1", "token")
 
     def test_a_redirect_is_not_followed(self):
         Recorder.redirect = True

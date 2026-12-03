@@ -127,6 +127,12 @@ class ReadSecretTest(unittest.TestCase):
             self.assertNotIn("SECRET", str(raised.exception))
 
 
+class BuildOpenerTest(unittest.TestCase):
+    def test_a_missing_ca_file_is_a_clean_error(self):
+        with self.assertRaises(openbao.OpenBaoError):
+            openbao.build_opener("/no/such/ca.pem")
+
+
 class WriteTokenTest(unittest.TestCase):
     def test_with_a_session_it_reads_the_secret(self):
         environ = {"BAO_ADDR": ADDRESS, "BAO_TOKEN": "s.t",

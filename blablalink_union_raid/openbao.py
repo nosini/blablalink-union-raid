@@ -59,7 +59,10 @@ def selected(environ=os.environ):
 
 
 def build_opener(cafile=None):
-    context = ssl.create_default_context(cafile=cafile)
+    try:
+        context = ssl.create_default_context(cafile=cafile)
+    except OSError:
+        raise OpenBaoError("can't read BAO_CACERT") from None
     return urllib.request.build_opener(
         urllib.request.ProxyHandler({}), NoRedirect(),
         urllib.request.HTTPSHandler(context=context))

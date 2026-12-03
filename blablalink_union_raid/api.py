@@ -8,7 +8,9 @@ cookies.txt file; they are only sent to api.blablalink.com.
 """
 
 from http.cookiejar import CookieJar, LoadError, MozillaCookieJar
+import http.client
 import json
+import sqlite3
 import urllib.error
 import urllib.request
 
@@ -107,7 +109,7 @@ def browser_cookies(spec):
     try:
         cookies = load_cookies((name, profile or None, keyring or None,
                                 None, DOMAIN))
-    except (ValueError, OSError, RuntimeError) as exc:
+    except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
         raise ApiError(f"can't read cookies from {spec!r}: {exc}") from None
     # gallery-dl returns a list of cookies; cookies it couldn't decrypt are
     # left out of it.
@@ -153,6 +155,11 @@ class Client:
                 body = json.load(response)
         except urllib.error.HTTPError as exc:
             raise ApiError(f"the API answered HTTP {exc.code}") from None
+        except (OSError, http.client.HTTPException, ValueError):
+            raise ApiError("can't read the API's answer: connection or "
+                           "response problem") from None
+        if not isinstance(body, dict):
+            raise ApiError("can't read the API's answer: not a JSON object")
         if body.get("code") == NOT_LOGGED_IN:
             raise ApiError("not logged in: the cookies are missing, expired "
                            "or not those of blablalink.com")
@@ -184,6 +191,8 @@ class Client:
             guild_id = guild_id or found_guild
             area_id = area_id or found_area
             openid = openid or found_openid
+        if area_id is None:
+            raise ApiError("couldn't find your union's area; give --area-id")
         params = {"guild_id": guild_id, "nikke_area_id": int(area_id)}
         if openid:
             params["intl_open_id"] = short_openid(openid)
@@ -197,6 +206,8 @@ class Client:
             found_guild, found_area, _ = self.my_union()
             guild_id = guild_id or found_guild
             area_id = area_id or found_area
+        if area_id is None:
+            raise ApiError("couldn't find your union's area; give --area-id")
         params = {"area_id": int(area_id), "guild_id": guild_id,
                   "season_id": str(season_id)}
         return {
