@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -228,9 +229,13 @@ class HistoryTest(unittest.TestCase):
 class FakeResponse:
     """A stand-in for an aiohttp response carrying PNG bytes."""
 
-    def __init__(self, status=200, body=b""):
+    def __init__(self, status=200, body=b"", content_type="image/png",
+                 text=None):
         self.status = status
         self.body = body
+        self.content_type = content_type
+        self.text_body = text if text is not None else \
+            body.decode("utf-8", errors="replace")
 
     async def __aenter__(self):
         return self
@@ -241,23 +246,37 @@ class FakeResponse:
     async def read(self):
         return self.body
 
+    async def text(self):
+        return self.text_body
+
+    async def json(self):
+        return json.loads(self.text_body)
+
 
 class FakeSession:
     """A stand-in http_session; every request gets the same answer."""
 
-    def __init__(self, status=200):
+    def __init__(self, status=200, body=b"png", content_type="image/png",
+                 error=None):
         self.status = status
+        self.body = body
+        self.content_type = content_type
+        self.error = error
         self.queries = []
+        self.options = []
 
-    def get(self, path, params=None):
+    def get(self, path, params=None, **options):
         self.queries.append(params)
-        return FakeResponse(self.status, b"png")
+        self.options.append(options)
+        if self.error:
+            raise self.error
+        return FakeResponse(self.status, self.body, self.content_type)
 
 
 class Unreachable:
     """A session whose every request fails: the raid server is down."""
 
-    def get(self, path, params=None):
+    def get(self, path, params=None, **options):
         return self
 
     async def __aenter__(self):
@@ -334,12 +353,60 @@ class BotTest(unittest.TestCase):
         sent = interaction.followup.send.await_args.kwargs
         self.assertEqual(sent["file"].filename, "sheet.png")
 
+    def test_image_style_falls_back_when_the_response_is_not_png(self):
+        interaction = self.show(
+            wrapped(self.new, self.old), style="image", table=sheet.season,
+            card=lambda d: {"season": d["season"]},
+            session=FakeSession(content_type="text/html"))
+        sent = interaction.followup.send.await_args.kwargs
+        self.assertTrue(sent["embeds"])
+        self.assertNotIn("file", sent)
+
+    def test_image_style_falls_back_when_the_image_is_too_large(self):
+        interaction = self.show(
+            wrapped(self.new, self.old), style="image", table=sheet.season,
+            card=lambda d: {"season": d["season"]},
+            session=FakeSession(body=b"x" * (8 * 1024 * 1024 + 1)))
+        sent = interaction.followup.send.await_args.kwargs
+        self.assertTrue(sent["embeds"])
+        self.assertNotIn("file", sent)
+
     def test_picture_keeps_the_list_of_leavers(self):
         data = json.loads(compare.as_json(
             compare.compare(self.old, self.new), "2026-09", "2026-10"))
         built = bot.picture(sheet.compare(data))
         self.assertEqual(built.fields[0].name, "No runs this season")
         self.assertIn("Carol (was #2)", built.fields[0].value)
+
+
+@unittest.skipUnless(embeds, "discord.py is not installed")
+class SettingsTest(unittest.TestCase):
+    ENV = {"DISCORD_TOKEN": "d-token", "RAID_READ_TOKEN": "r-token",
+           "RAID_URL": "http://api:8080"}
+
+    def check(self, env=None, style="ansi", public=""):
+        with mock.patch.dict(os.environ, env or self.ENV, clear=True), \
+                mock.patch.object(bot, "STYLE", style), \
+                mock.patch.object(bot, "PUBLIC", public):
+            return bot.check_settings()
+
+    def test_refuses_blank_tokens_and_address(self):
+        self.check()
+        for name in self.ENV:
+            env = dict(self.ENV, **{name: "  "})
+            with self.assertRaises(SystemExit):
+                self.check(env)
+
+    def test_the_public_address_is_stripped(self):
+        with mock.patch.dict(os.environ, {
+                "RAID_PUBLIC_URL": "  https://raid.example/  "}, clear=True):
+            self.assertEqual(bot.settings(), ("ansi", "https://raid.example"))
+
+    def test_card_style_needs_an_absolute_public_address(self):
+        for public in ("", "raid.example.org", "ftp://raid.example"):
+            with self.assertRaises(SystemExit):
+                self.check(style="card", public=public)
+        self.check(style="card", public="https://raid.example")
 
 
 if __name__ == "__main__":

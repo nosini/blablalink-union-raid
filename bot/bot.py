@@ -31,9 +31,40 @@ from blablalink_union_raid import sheet
 
 import embeds
 
+GENERIC = "the raid server is not available"
+
+
+def settings():
+    """(RAID_STYLE, RAID_PUBLIC_URL), with blank values treated as unset."""
+    style = (os.environ.get("RAID_STYLE") or "ansi").strip().lower()
+    public = (os.environ.get("RAID_PUBLIC_URL") or "").strip().rstrip("/")
+    return style, public
+
+
 # Compose hands an unset RAID_STYLE over as "": treat empty as unset.
-STYLE = (os.environ.get("RAID_STYLE") or "ansi").strip().lower()
-PUBLIC = os.environ.get("RAID_PUBLIC_URL", "").rstrip("/")
+STYLE, PUBLIC = settings()
+
+
+def required(name):
+    value = (os.environ.get(name) or "").strip()
+    if not value:
+        raise SystemExit(f"error: {name} is not set")
+    return value
+
+
+def check_settings():
+    for name in ("DISCORD_TOKEN", "RAID_READ_TOKEN", "RAID_URL"):
+        required(name)
+    if STYLE not in ("ansi", "image", "card", "both"):
+        raise SystemExit(f"RAID_STYLE must be ansi, image, card or both, "
+                         f"not {STYLE!r}")
+    if STYLE == "card":
+        if not PUBLIC:
+            raise SystemExit("RAID_STYLE=card needs RAID_PUBLIC_URL")
+        if not PUBLIC.startswith(("http://", "https://")):
+            raise SystemExit("RAID_PUBLIC_URL must start with http:// or "
+                             "https://")
+
 
 class Bot(discord.Client):
     def __init__(self):
@@ -43,8 +74,8 @@ class Bot(discord.Client):
 
     async def setup_hook(self):
         self.http_session = aiohttp.ClientSession(
-            os.environ["RAID_URL"].rstrip("/"),
-            headers={"Authorization": f"Bearer {os.environ['RAID_READ_TOKEN']}"},
+            required("RAID_URL").rstrip("/"),
+            headers={"Authorization": f"Bearer {required('RAID_READ_TOKEN')}"},
             timeout=aiohttp.ClientTimeout(total=30))
         await self.tree.sync()
 
@@ -63,12 +94,13 @@ async def fetch(path, **params):
     params = {k: v for k, v in params.items() if v is not None}
     params["format"] = "json"
     try:
-        async with bot.http_session.get(path, params=params) as response:
+        async with bot.http_session.get(path, params=params,
+                                        allow_redirects=False) as response:
             if response.status == 200:
                 return await response.json()
             text = (await response.text()).strip()
     except aiohttp.ClientError:
-        text = "the raid server can't be reached"
+        text = GENERIC
     raise embeds.Empty(text[:500])
 
 
@@ -81,14 +113,18 @@ async def show(interaction, build, path, table=None, card=None,
         if table and STYLE in ("image", "both"):
             drawn = table(data)
             image = await sheet_image(card(data))
-            if image is None:      # the server cannot draw (or is unreachable)
-                await interaction.followup.send(embeds=build(data))
-                return
-            if STYLE == "image":
-                await interaction.followup.send(
-                    embed=picture(drawn), file=image)
-                return
-            await interaction.followup.send(embeds=build(data), file=image)
+            if image is not None:
+                try:
+                    if STYLE == "image":
+                        await interaction.followup.send(
+                            embed=picture(drawn), file=image)
+                    else:
+                        await interaction.followup.send(
+                            embeds=build(data), file=image)
+                    return
+                except discord.HTTPException:
+                    pass       # too large for Discord: send the text tables
+            await interaction.followup.send(embeds=build(data))
             return
         if card and STYLE == "card":
             if table:
@@ -106,10 +142,16 @@ async def sheet_image(query):
     """The whole sheet as one PNG, or None when the server is down or
     cannot draw it; the caller then sends text instead."""
     try:
-        async with bot.http_session.get("/card.png", params=query) as response:
-            if response.status != 200:
+        async with bot.http_session.get(
+                "/card.png", params=query,
+                allow_redirects=False) as response:
+            if response.status != 200 \
+                    or response.content_type != "image/png":
                 return None
-            return discord.File(io.BytesIO(await response.read()), "sheet.png")
+            body = await response.read()
+            if len(body) > 8 * 1024 * 1024:
+                return None
+            return discord.File(io.BytesIO(body), "sheet.png")
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return None
 
@@ -205,10 +247,10 @@ async def me(interaction: discord.Interaction):
 
 bot.tree.add_command(raid)
 
+def main():
+    check_settings()
+    bot.run(required("DISCORD_TOKEN"))
+
+
 if __name__ == "__main__":
-    if STYLE not in ("ansi", "image", "card", "both"):
-        raise SystemExit(f"RAID_STYLE must be ansi, image, card or both, "
-                         f"not {STYLE!r}")
-    if STYLE == "card" and not PUBLIC:
-        raise SystemExit("RAID_STYLE=card needs RAID_PUBLIC_URL")
-    bot.run(os.environ["DISCORD_TOKEN"])
+    main()
