@@ -30,10 +30,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
-        store = self.store = Store(Path(self.dir.name) / "h.sqlite3")
-        store.db.close()
-        import sqlite3
-        store.db = sqlite3.connect(store.path, check_same_thread=False)
+        store = self.store = Store(Path(self.dir.name) / "h.sqlite3",
+                                   threads=True)
         server._PNG_CACHE.clear()
         handler = make_handler(store, threading.Lock(), "w-token", "r-token")
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -173,6 +171,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.call("DELETE", "/seasons/old", "w-token")[0], 404)
         self.assertEqual(self.call("GET", "/seasons", "r-token")[1].strip(),
                          "no seasons")
+        self.assertEqual(self.store.db.execute(
+            "SELECT COUNT(*) FROM runs").fetchone()[0], 0)
 
     def test_rejects_junk(self):
         self.assertEqual(self.call("PUT", "/seasons/x", "w-token", b"{}")[0], 400)

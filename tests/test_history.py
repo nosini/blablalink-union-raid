@@ -217,9 +217,28 @@ class StoreTests(unittest.TestCase):
             Store(self.path).load("x")
 
     def test_files_are_private(self):
-        Store(self.path)
+        store = Store(self.path)
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.path.parent.stat().st_mode), 0o700)
+        self.assertEqual(
+            store.db.execute("PRAGMA temp_store").fetchone()[0], 2)
+
+    def test_an_existing_database_and_its_journal_are_private(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_bytes(b"")
+        self.path.chmod(0o644)
+        store = Store(self.path)
+        store.save("s1", parse(OLD))
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        journal = Path(str(self.path) + "-journal")
+        store.db.execute("BEGIN IMMEDIATE")
+        try:
+            store.db.execute(
+                "UPDATE seasons SET ingested_at = 'changed'")
+            self.assertTrue(journal.exists())
+            self.assertEqual(stat.S_IMODE(journal.stat().st_mode), 0o600)
+        finally:
+            store.db.rollback()
 
 
 class HistoryCli(unittest.TestCase):

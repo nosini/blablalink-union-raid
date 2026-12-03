@@ -6,5 +6,5 @@ COPY bot/*.py /app/
 COPY blablalink_union_raid /app/blablalink_union_raid
 USER raid
 WORKDIR /app
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 CMD ["python", "bot.py"]

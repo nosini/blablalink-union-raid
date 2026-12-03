@@ -30,7 +30,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
-import sqlite3
 import sys
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -392,11 +391,8 @@ def main():
     path = os.environ.get("RAID_DB", "")
     if not path.strip():
         raise SystemExit("error: set RAID_DB")
-    store = Store(path)
     # Handlers run in other threads; the lock serialises every use.
-    store.db.close()
-    store.db = sqlite3.connect(store.path, check_same_thread=False)
-    store.db.execute("PRAGMA foreign_keys = ON")
+    store = Store(path, threads=True)
     handler = make_handler(store, threading.Lock(), write_token, read_token)
     Server(("0.0.0.0", 8080), handler).serve_forever()
 

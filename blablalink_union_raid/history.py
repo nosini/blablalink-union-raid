@@ -74,13 +74,18 @@ def default_path():
 
 
 class Store:
-    def __init__(self, path=None):
+    def __init__(self, path=None, threads=False):
         self.path = Path(path) if path else default_path()
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Create the file private before SQLite does with default permissions.
-        os.close(os.open(self.path, os.O_CREAT | os.O_RDONLY, 0o600))
-        self.db = sqlite3.connect(self.path)
+        fd = os.open(self.path, os.O_CREAT | os.O_RDONLY, 0o600)
+        try:
+            os.fchmod(fd, 0o600)  # an older file may be more open
+        finally:
+            os.close(fd)
+        self.db = sqlite3.connect(self.path, check_same_thread=not threads)
         self.db.execute("PRAGMA foreign_keys = ON")
+        self.db.execute("PRAGMA temp_store = MEMORY")
         self.db.executescript(SCHEMA)
         have = {row[1] for row in self.db.execute("PRAGMA table_info(runs)")}
         with self.db:

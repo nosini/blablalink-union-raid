@@ -5,7 +5,6 @@
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
-import sqlite3
 import tempfile
 import threading
 import unittest
@@ -27,12 +26,9 @@ class ConflictTest(unittest.TestCase):
         rows = fixture["data"]["participate_data"]
         del rows[2:]
         self.small = json.dumps(fixture).encode()
-        self.store = Store(Path(self.tmp.name) / "h.sqlite3")
+        self.store = Store(Path(self.tmp.name) / "h.sqlite3", threads=True)
         self.store.save("S1", parse(json.loads(
             (FIXTURES / "season.json").read_text())))
-        self.store.db.close()
-        self.store.db = sqlite3.connect(self.store.path,
-                                        check_same_thread=False)
         self.lock = threading.Lock()
         handler = make_handler(self.store, self.lock, "w-token", "r-token")
         locked = self.locked = []
