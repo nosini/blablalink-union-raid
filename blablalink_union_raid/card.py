@@ -20,6 +20,7 @@ import glob
 import html
 import io
 import json
+import math
 import os
 import re
 import threading
@@ -153,11 +154,11 @@ def _layout(table):
                                for text in [plain(str(table.header[i]))] +
                                [row[i] for row in cells])) + 2 * GAP
                        for i in range(len(table.header))]
-            lines = (plain(str(table.title)),
-                     plain(str(table.intro).replace("**", "")),
-                     plain(str(table.footer)))
-            text_width = min(max(int(pen.length(text)) for text in lines),
-                             MAX_TEXT_WIDTH)
+            lines = ((plain(str(table.title)), "title"),
+                     (plain(str(table.intro).replace("**", "")), "intro"),
+                     (plain(str(table.footer)), "footer"))
+            text_width = min(max(math.ceil(pen.length(text, name))
+                                 for text, name in lines), MAX_TEXT_WIDTH)
             width = max(2 * PAD + sum(columns), 2 * PAD + text_width)
             height = (PAD + TITLE_H + INTRO_H + HEAD_H + len(cells) * ROW_H
                       + FOOTER_H + PAD)

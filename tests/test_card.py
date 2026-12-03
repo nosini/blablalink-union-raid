@@ -119,6 +119,16 @@ class CardTest(unittest.TestCase):
             width, 2 * card.PAD + card.fonts().length(self.table.footer,
                                                        "footer"))
 
+    @unittest.skipUnless(Image, "Pillow is not installed")
+    def test_the_image_is_wide_enough_for_its_title(self):
+        title = "Union Raid · 2026-09-Autumn → 2026-10-Winter"
+        table = sheet.Sheet(title, "intro", sheet.SHEET, sheet.SHEET_LEFT,
+                            [([1, "A", "3/3", 1, "-", ""], [None] * 6)],
+                            "footer")
+        width, _, _, _ = card._layout(table)
+        self.assertGreaterEqual(
+            width, 2 * card.PAD + card.fonts().length(title, "title"))
+
     def test_without_an_image_the_page_omits_every_image_reference(self):
         with mock.patch.object(card, "_layout",
                                side_effect=card.CardError("no Pillow")):
