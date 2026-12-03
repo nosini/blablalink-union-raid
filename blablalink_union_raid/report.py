@@ -53,15 +53,15 @@ def table(members, day=None, previous=None, previous_name="", only=None):
     out = []
     shown = _shown(members, only)
     for d in ([day] if day is not None else days(shown)):
-        rows = sorted(((m.nickname, _runs(m, d), m.day_total(d))
+        rows = sorted(((m.nickname, m.openid, _runs(m, d), m.day_total(d))
                        for m in shown if m.day_runs(d)),
-                      key=lambda row: -row[2])
-        width = max((len(r) for _, r, _ in rows), default=0)
+                      key=lambda row: (-row[3], row[0], row[1]))
+        width = max((len(r) for _, _, r, _ in rows), default=0)
         header = (["Member"] + [f"Run {i}" for i in range(1, width + 1)]
                   + ["Total"])
         body = [[name] + [f"{v:,}" for v in runs]
                 + [""] * (width - len(runs)) + [f"{total:,}"]
-                for name, runs, total in rows]
+                for name, _, runs, total in rows]
         out.append(_grid(f"Day {d}", header, body))
     if day is None:
         out.append(_season(members, previous, previous_name, only))

@@ -190,6 +190,13 @@ class StoreTests(unittest.TestCase):
         self.assertFalse({"element_id", "icon_id"} & columns)
         self.assertTrue({"elements", "boss_icon", "squad"} <= columns)
 
+    def test_load_breaks_ties_by_openid(self):
+        same = [Member("o2", "Same", [Run(1, 1, 1, 1, 1, "B", 1, 10, False)]),
+                Member("o1", "Same", [Run(1, 1, 1, 1, 1, "B", 1, 10, False)])]
+        store = Store(self.path)
+        store.save("s1", same)
+        self.assertEqual([m.openid for m in store.load("s1")], ["o1", "o2"])
+
     def test_resave_replaces_and_keeps_place(self):
         store = Store(self.path)
         store.save("s1", parse(OLD))

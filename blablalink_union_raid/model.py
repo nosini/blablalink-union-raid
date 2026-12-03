@@ -193,7 +193,8 @@ def parse(data, lang="en"):
     if not INT64_MIN <= sum(m.total for m in members.values()) <= INT64_MAX:
         raise DataError("the season's total damage is outside the 64-bit "
                         "integer range")
-    return sorted(members.values(), key=lambda m: (-m.total, m.nickname))
+    return sorted(members.values(),
+                  key=lambda m: (-m.total, m.nickname, m.openid))
 
 
 def days(members):

@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 from blablalink_union_raid import api, cli, report, sheet
-from blablalink_union_raid.model import DataError, days, parse
+from blablalink_union_raid.model import DataError, Member, Run, days, parse
 
 FIXTURE = Path(__file__).parent / "fixtures/season.json"
 DATA = json.loads(FIXTURE.read_text())
@@ -76,6 +76,18 @@ class Model(unittest.TestCase):
         self.assertEqual(members[0].nickname, "Player")
         self.assertEqual([r.damage for r in members[0].runs], [0, 12])
 
+    def test_ties_are_ordered_by_openid_not_input_order(self):
+        rows = [{"openid": "o2", "nickname": "Same", "day": 0,
+                 "total_damage": 10},
+                {"openid": "o1", "nickname": "Same", "day": 0,
+                 "total_damage": 10}]
+        self.assertEqual(
+            [m.openid for m in parse({"participate_data": rows})],
+            ["o1", "o2"])
+        self.assertEqual(
+            [m.openid for m in parse({"participate_data": rows[::-1]})],
+            ["o1", "o2"])
+
 
 class Reports(unittest.TestCase):
     def setUp(self):
@@ -104,6 +116,23 @@ class Reports(unittest.TestCase):
         day1 = report.table(self.members, day=1)
         self.assertLess(day1.index("Carol"), day1.index("Alice"))
         self.assertLess(day1.index("Alice"), day1.index("Bob"))
+
+    def test_day_ties_are_ordered_by_nickname_then_openid(self):
+        members = [
+            Member("b", "Same", [Run(1, 1, 1, 1, 1, "B", 1, 5, False),
+                                 Run(1, 2, 1, 1, 1, "B", 1, 5, False)]),
+            Member("a", "Same", [Run(1, 1, 1, 1, 1, "B", 1, 10, False)]),
+        ]
+        captured = []
+        original = report._grid
+
+        def grid(title, header, rows, left=(0,)):
+            captured.extend(rows)
+            return original(title, header, rows, left)
+
+        with mock.patch.object(report, "_grid", grid):
+            report.table(members, day=1)
+        self.assertEqual([row[1] for row in captured], ["10", "5"])
 
     def test_table_single_day(self):
         text = report.table(self.members, day=2)

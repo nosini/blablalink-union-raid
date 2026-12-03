@@ -179,4 +179,5 @@ class Store:
                 day, number, difficulty, level, boss_id, boss_name, step,
                 damage, bool(final_hit), json.loads(squad),
                 json.loads(elements), boss_icon, monster_model_id))
-        return sorted(members.values(), key=lambda m: (-m.total, m.nickname))
+        return sorted(members.values(),
+                      key=lambda m: (-m.total, m.nickname, m.openid))
