@@ -7,6 +7,7 @@ them by member the same way (its shiftyspad union raid page).
 """
 
 from dataclasses import dataclass, field
+import math
 
 
 class DataError(ValueError):
@@ -47,8 +48,18 @@ class Member:
         The squad characters share one level (the sync level), so this is the
         member's level.
         """
-        return max((_int(c.get("lv")) for run in self.runs
-                    for c in run.squad), default=0)
+        levels = []
+        for run in self.runs:
+            for character in run.squad:
+                if not isinstance(character, dict):
+                    continue
+                try:
+                    level = _int(character.get("lv"))
+                except DataError:
+                    continue
+                if level > 0:
+                    levels.append(level)
+        return max(levels, default=0)
 
     def day_runs(self, day):
         return [run for run in self.runs if run.day == day]
@@ -57,11 +68,34 @@ class Member:
         return sum(run.damage for run in self.day_runs(day))
 
 
+INT64_MIN = -2**63
+INT64_MAX = 2**63 - 1
+
+
 def _int(value):
+    if isinstance(value, bool):
+        raise DataError("a boolean where a number was expected")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise DataError("a non-finite number")
     try:
-        return int(value)
-    except (TypeError, ValueError):
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
         return 0
+    if not INT64_MIN <= number <= INT64_MAX:
+        raise DataError("a number outside the 64-bit integer range")
+    return number
+
+
+def _bool(value):
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "0", "false")
+    return bool(value)
+
+
+def _squad(value):
+    if not isinstance(value, list):
+        return []
+    return [entry for entry in value if isinstance(entry, dict)]
 
 
 def _ints(value):
@@ -93,9 +127,19 @@ def parse(data, lang="en"):
     members = {}
     per_day = {}
     for row in find_rows(data):
-        openid = str(row.get("openid", ""))
-        member = members.setdefault(
-            openid, Member(openid, row.get("nickname") or "Player"))
+        if not isinstance(row, dict):
+            raise DataError("participate_data rows must be objects")
+        openid = row.get("openid")
+        if not isinstance(openid, str) or not openid.strip():
+            raise DataError("every run needs a non-empty openid")
+        nickname = row.get("nickname")
+        member = members.get(openid)
+        if member is None:
+            member = members[openid] = Member(
+                openid, nickname if isinstance(nickname, str) and nickname
+                else "Player")
+        elif isinstance(nickname, str) and nickname:
+            member.nickname = nickname
         day = _int(row.get("day")) + 1
         number = per_day[openid, day] = per_day.get((openid, day), 0) + 1
         member.runs.append(Run(
@@ -107,8 +151,8 @@ def parse(data, lang="en"):
             boss_name=boss_name(row.get("name_localvalues"), lang),
             step=_int(row.get("step")),
             damage=_int(row.get("total_damage")),
-            final_hit=bool(row.get("is_final_hit")),
-            squad=row.get("squad") or [],
+            final_hit=_bool(row.get("is_final_hit")),
+            squad=_squad(row.get("squad")),
             elements=_ints(row.get("element_id")),
             boss_icon=str(row.get("icon_id") or ""),
             monster_model_id=_int(row.get("monster_model_id")),

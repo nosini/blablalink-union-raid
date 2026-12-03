@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-from http.server import ThreadingHTTPServer
 import contextlib
+from http.server import ThreadingHTTPServer
 import html
+import http.client
 import io
 import json
 import os
@@ -331,6 +332,55 @@ class ServerTest(unittest.TestCase):
         short = "x" * 32
         page = self.call("GET", f"/card?season=S1&v={short}", "r-token")[1]
         self.assertIn(short, page)
+
+    def raw_put(self, path, headers, body=b""):
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.httpd.server_port, timeout=5)
+        connection.putrequest("PUT", path)
+        connection.putheader("Authorization", "Bearer w-token")
+        for name, value in headers:
+            connection.putheader(name, value)
+        connection.endheaders()
+        if body:
+            connection.send(body)
+        response = connection.getresponse()
+        data = response.read()
+        connection.close()
+        return response.status, data
+
+    def test_bad_content_length_and_transfer_encoding(self):
+        status, _ = self.raw_put("/seasons/S1",
+                                 [("Content-Length", "abc")])
+        self.assertEqual(status, 400)
+        status, _ = self.raw_put("/seasons/S1",
+                                 [("Transfer-Encoding", "chunked")])
+        self.assertEqual(status, 411)
+
+    def test_bad_json_numbers_are_refused(self):
+        for value in ("NaN", "Infinity", "-Infinity"):
+            body = ('{"participate_data":[{"openid":"x",'
+                    '"total_damage":%s}]}' % value).encode()
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.call("PUT", "/seasons/S1", "w-token", body)[0], 400)
+
+    def test_too_deep_json_is_refused(self):
+        body = (b'{"participate_data":' + b"[" * 2000 + b"]" * 2000 + b"}")
+        self.assertEqual(
+            self.call("PUT", "/seasons/S1", "w-token", body)[0], 400)
+
+    def test_bad_squad_shapes_are_stored_empty(self):
+        for name, squad in (("S1", '"corrupt"'), ("S2", "[null]"),
+                            ("S3", "42")):
+            body = ('{"participate_data":[{"openid":"x","nickname":"X",'
+                    '"day":0,"total_damage":5,"squad":%s}]}'
+                    % squad).encode()
+            self.assertEqual(
+                self.call("PUT", f"/seasons/{name}", "w-token", body)[0], 200)
+            report = json.loads(self.call(
+                "GET", f"/report?season={name}&format=json", "r-token")[1])
+            self.assertEqual(
+                report["members"][0]["days"]["1"]["runs"][0]["squad"], [])
 
     def test_the_compare_json_carries_the_cache_buster(self):
         """The card link needs `v`; a compare has no single season time."""

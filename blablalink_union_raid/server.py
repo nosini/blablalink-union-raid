@@ -68,6 +68,10 @@ def cached_png(table):
     return image
 
 
+def _no_constants(value):
+    raise ValueError(f"invalid JSON number {value}")
+
+
 def raid_data(data):
     for key in DATA_KEYS:
         if isinstance(data, dict) and key in data:
@@ -121,23 +125,34 @@ def make_handler(store, lock, write_token, read_token):
             force = parse_qs(urlsplit(self.path).query).get("force") == ["1"]
             if not NAME.fullmatch(name):
                 return self.reply(400, "bad season name\n")
-            length = int(self.headers.get("Content-Length") or 0)
+            if self.headers.get("Transfer-Encoding"):
+                return self.reply(411, "length required\n")
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self.reply(400, "bad Content-Length\n")
             if not 0 < length <= MAX_BODY:
                 return self.reply(413, "body missing or too large\n")
             try:
-                members = parse(raid_data(json.loads(self.rfile.read(length))))
-            except (ValueError, DataError) as exc:
+                body = json.loads(self.rfile.read(length),
+                                  parse_constant=_no_constants)
+                members = parse(raid_data(body))
+            except (ValueError, RecursionError, DataError) as exc:
                 return self.reply(400, f"not union raid data: {exc}\n")
             runs = sum(len(m.runs) for m in members)
             if not runs:
                 return self.reply(422, "no runs in this data; not stored\n")
+            conflict = None
             with lock:
                 have = store.run_count(name)
                 if have and runs * 2 < have and not force:
-                    return self.reply(
-                        409, f"{name} has {have} runs stored and this has "
-                        f"{runs}; not replaced (use force to override)\n")
-                replaced = store.save(name, members)
+                    conflict = (f"{name} has {have} runs stored and this has "
+                                f"{runs}; not replaced "
+                                f"(use force to override)\n")
+                else:
+                    replaced = store.save(name, members)
+            if conflict:
+                return self.reply(409, conflict)
             self.reply(200, f"{'replaced' if replaced else 'stored'} {name}: "
                        f"{len(members)} members, {runs} runs\n")
 
