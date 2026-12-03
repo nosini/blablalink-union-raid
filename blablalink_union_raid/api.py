@@ -7,8 +7,9 @@ account in the union. Export them from a logged-in browser as a Netscape
 cookies.txt file; they are only sent to api.blablalink.com.
 """
 
-from http.cookiejar import CookieJar, MozillaCookieJar
+from http.cookiejar import CookieJar, LoadError, MozillaCookieJar
 import json
+import urllib.error
 import urllib.request
 
 API = "https://api.blablalink.com/api/game/proxy/Game"
@@ -30,6 +31,25 @@ def short_openid(openid):
 
 
 DOMAIN = ".blablalink.com"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _allowed(domain):
+    domain = (domain or "").lstrip(".").lower()
+    return domain == "blablalink.com" or domain.endswith(".blablalink.com")
+
+
+def _filtered(jar):
+    """A jar with only cookies for blablalink.com and its subdomains."""
+    clean = CookieJar()
+    for cookie in jar:
+        if _allowed(cookie.domain):
+            clean.set_cookie(cookie)
+    return clean
 
 
 def season_list(timeout=30):
@@ -91,6 +111,7 @@ def browser_cookies(spec):
     jar = CookieJar()
     for cookie in cookies:
         jar.set_cookie(cookie)
+    jar = _filtered(jar)
     if not len(jar):
         raise ApiError(f"{spec!r} gave no blablalink.com cookies: log in "
                        "there first, check the profile name, and see the "
@@ -106,10 +127,15 @@ class Client:
         if browser:
             self.jar = browser_cookies(browser)
         else:
-            self.jar = MozillaCookieJar(cookies_path)
-            self.jar.load(ignore_discard=True, ignore_expires=True)
+            jar = MozillaCookieJar(cookies_path)
+            try:
+                jar.load(ignore_discard=True, ignore_expires=True)
+            except LoadError:
+                raise ApiError(f"cannot read cookies file {cookies_path!r}: "
+                               "invalid Netscape format") from None
+            self.jar = _filtered(jar)
         self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(self.jar))
+            NoRedirect(), urllib.request.HTTPCookieProcessor(self.jar))
         self.timeout = timeout
 
     def call(self, endpoint, params):
@@ -119,8 +145,11 @@ class Client:
             headers={"Content-Type": "application/json",
                      "Origin": "https://www.blablalink.com",
                      "Referer": "https://www.blablalink.com/"})
-        with self.opener.open(request, timeout=self.timeout) as response:
-            body = json.load(response)
+        try:
+            with self.opener.open(request, timeout=self.timeout) as response:
+                body = json.load(response)
+        except urllib.error.HTTPError as exc:
+            raise ApiError(f"the API answered HTTP {exc.code}") from None
         if body.get("code") == NOT_LOGGED_IN:
             raise ApiError("not logged in: the cookies are missing, expired "
                            "or not those of blablalink.com")

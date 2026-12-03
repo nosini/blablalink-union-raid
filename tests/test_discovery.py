@@ -2,23 +2,95 @@
 
 from http.cookiejar import Cookie
 import contextlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import os
 from pathlib import Path
 import sys
+import tempfile
+import threading
 import types
 import unittest
 from unittest import mock
+import warnings
 
+from blablalink_union_raid import api as api_module
 from blablalink_union_raid import cli
 from blablalink_union_raid.cli import (choose_season, clean_token,
                                        season_id_of, season_name)
 from blablalink_union_raid.api import ApiError, Client, browser_cookies
 
 
-def cookie(name):
-    return Cookie(0, name, "v", None, False, ".blablalink.com", True, True,
+def cookie(name, domain=".blablalink.com"):
+    return Cookie(0, name, "v", None, False, domain, True, True,
                   "/", True, True, None, False, None, None, {})
+
+
+def cookies_file(path, lines):
+    with open(path, "w", encoding="utf-8") as stream:
+        stream.write("# Netscape HTTP Cookie File\n")
+        stream.writelines(line + "\n" for line in lines)
+
+
+class CookieFileTest(unittest.TestCase):
+    def test_only_blablalink_domains_are_kept(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, "cookies.txt")
+            cookies_file(path, [
+                "127.0.0.1\tFALSE\t/\tFALSE\t0\tlocal\tv",
+                ".other.invalid\tTRUE\t/\tFALSE\t0\tother\tv",
+                ".blablalink.com\tTRUE\t/\tTRUE\t0\tsession\tv",
+                "api.blablalink.com\tFALSE\t/\tTRUE\t0\tapi\tv",
+            ])
+            client = Client(cookies_path=path)
+        self.assertEqual(sorted(c.domain for c in client.jar),
+                         [".blablalink.com", "api.blablalink.com"])
+
+    def test_a_malformed_file_does_not_echo_its_line(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, "cookies.txt")
+            cookies_file(path, [
+                "blablalink.com\tTRUE\t/\tTRUE\t0\tSECRET_COOKIE_999\tv"])
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                with self.assertRaises(ApiError) as raised:
+                    Client(cookies_path=path)
+        self.assertNotIn("SECRET_COOKIE_999", str(raised.exception))
+
+
+class RedirectTest(unittest.TestCase):
+    class Handler(BaseHTTPRequestHandler):
+        requests = []
+
+        def do_POST(self):
+            type(self).requests.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "https://elsewhere.invalid/secret")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    def test_a_redirect_is_an_error_and_is_not_followed(self):
+        RedirectTest.Handler.requests = []
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), RedirectTest.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as home:
+                path = os.path.join(home, "cookies.txt")
+                cookies_file(path, [])
+                client = Client(cookies_path=path)
+                with mock.patch.object(
+                        api_module, "API",
+                        f"http://127.0.0.1:{httpd.server_port}"):
+                    with self.assertRaises(ApiError) as raised:
+                        client.call("GetMyGuildInfo", {})
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+        self.assertIn("302", str(raised.exception))
+        self.assertNotIn("elsewhere", str(raised.exception))
+        self.assertEqual(RedirectTest.Handler.requests, ["/GetMyGuildInfo"])
 
 
 class FakeClient(Client):
@@ -73,6 +145,10 @@ class BrowserCookiesTest(unittest.TestCase):
         self.assertEqual(len(jar), 2)
         module.load_cookies.assert_called_once_with(
             ("brave", "Profile 1", "kwallet", None, ".blablalink.com"))
+
+    def test_only_blablalink_cookies_are_kept(self):
+        jar, _ = self.load([cookie("a"), cookie("b", ".other.invalid")])
+        self.assertEqual([c.domain for c in jar], [".blablalink.com"])
 
     def test_nothing_decrypted(self):
         with self.assertRaises(ApiError):
