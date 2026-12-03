@@ -206,11 +206,23 @@ class StoreTests(unittest.TestCase):
                                r"\d{2}:\d{2}:\d{2} UTC$")
 
     def test_unicode_digits_in_a_season_name_are_plain_text(self):
-        self.assertEqual(season_order("S1²")[-2:], ["²", "S1²"])
+        key = season_order("S1²")
+        self.assertEqual(key[0][-1], "²")
+        self.assertEqual(key[1], "S1²")
         self.assertLess(season_order("S01"), season_order("S1"))
         store = Store(self.path)
         store.save("S1²", parse(OLD))
         self.assertEqual(store.names(), ["S1²"])
+
+    def test_names_where_one_is_a_prefix_of_another_still_sort(self):
+        names = ["season", "season2", "S", "S1", "S01", "S1-2", "S1²"]
+        self.assertEqual(sorted(names, key=season_order),
+                         ["S", "S01", "S1", "S1-2", "S1²",
+                          "season", "season2"])
+        store = Store(self.path)
+        store.save("season", parse(OLD))
+        store.save("season2", parse(OLD))
+        self.assertEqual(store.names(), ["season", "season2"])
 
     def test_seasons_are_ordered_by_name_not_ingest_time(self):
         store = Store(self.path)

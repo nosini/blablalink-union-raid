@@ -64,8 +64,8 @@ def season_order(name):
     # re.split alternates text and number, so keys of different names
     # compare text with text and number with number.
     parts = re.split(r"([0-9]+)", name)
-    return [int(part) if i % 2 else part
-            for i, part in enumerate(parts)] + [name]
+    return ([int(part) if i % 2 else part
+             for i, part in enumerate(parts)], name)
 
 
 def default_path():
