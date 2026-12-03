@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
 from unittest import mock
 
 from blablalink_union_raid import cli, openbao
@@ -128,6 +129,15 @@ class ReadSecretTest(unittest.TestCase):
 
 
 class BuildOpenerTest(unittest.TestCase):
+    def test_the_opener_has_no_proxies_and_no_redirects(self):
+        opener = openbao.build_opener()
+        self.assertTrue(any(isinstance(handler, openbao.NoRedirect)
+                            for handler in opener.handlers))
+        self.assertFalse(any(isinstance(handler, urllib.request.ProxyHandler)
+                             for handler in opener.handlers))
+        self.assertTrue(any(isinstance(handler, urllib.request.HTTPSHandler)
+                            for handler in opener.handlers))
+
     def test_a_missing_ca_file_is_a_clean_error(self):
         with self.assertRaises(openbao.OpenBaoError):
             openbao.build_opener("/no/such/ca.pem")

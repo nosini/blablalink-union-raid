@@ -33,7 +33,7 @@ def wrapped(members, previous=None):
             "compared_with": "2026-09" if previous else None,
             "members": json.loads(report.as_json(
                 members, None, previous, "2026-09" if previous else "")),
-            "previous_members": json.loads(report.as_json(previous or []))}
+            "previous_members": brief(previous or [])}
 
 
 def raiders(count):
@@ -452,11 +452,21 @@ class BotTest(unittest.TestCase):
     def test_image_style_sends_the_whole_sheet_as_one_image(self):
         session = FakeSession()
         interaction = self.show(
-            raiders(32), style="both", table=sheet.season,
+            raiders(32), style="image", table=sheet.season,
             card=lambda d: {"season": d["season"]}, session=session)
         self.assertEqual(len(session.queries), 1)
         self.assertNotIn("chunk", session.queries[0])
         sent = interaction.followup.send.await_args.kwargs
+        self.assertEqual(sent["file"].filename, "sheet.png")
+        self.assertTrue(sent["embed"].title)
+
+    def test_both_style_sends_the_tables_and_the_image(self):
+        session = FakeSession()
+        interaction = self.show(
+            raiders(32), style="both", table=sheet.season,
+            card=lambda d: {"season": d["season"]}, session=session)
+        sent = interaction.followup.send.await_args.kwargs
+        self.assertTrue(sent["embeds"])
         self.assertEqual(sent["file"].filename, "sheet.png")
 
     def test_image_style_falls_back_when_the_response_is_not_png(self):
