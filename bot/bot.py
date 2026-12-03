@@ -167,13 +167,13 @@ async def sheet_image(query):
 
 def picture(table):
     """The small embed that carries the image's title, totals and footer."""
-    result = discord.Embed(title=table.title, description=table.intro,
+    result = discord.Embed(title=embeds.embed_text(table.title, 256),
+                            description=embeds.clean(table.intro, 4096),
                             colour=embeds.COLOUR)
     if table.gone:    # compare: who has no runs in the newer season
-        result.add_field(name="No runs this season", value=", ".join(
-            discord.utils.escape_markdown(name)
-            for name in table.gone)[:1000], inline=False)
-    result.set_footer(text=table.footer)
+        result.add_field(name="No runs this season",
+                         value=embeds.gone_text(table.gone), inline=False)
+    result.set_footer(text=embeds.embed_text(table.footer, 2048))
     return result
 
 
@@ -203,8 +203,9 @@ async def seasons(interaction: discord.Interaction):
     except embeds.Empty as exc:
         await interaction.followup.send(f"{exc}", suppress_embeds=True)
         return
-    lines = [f"**{s['name']}** · {embeds.short(s['total'])} · "
-             f"{s['members']} members" for s in reversed(found)]
+    lines = [f"**{embeds.embed_text(s['name'])}** · "
+             f"{embeds.short(s['total'])} · {s['members']} members"
+             for s in reversed(found)]
     await interaction.followup.send(embed=discord.Embed(
         title="Union Raid seasons", colour=embeds.COLOUR,
         description="\n".join(lines) or "No seasons stored yet."))

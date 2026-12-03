@@ -6,9 +6,12 @@ The ranking rows come from `blablalink_union_raid.sheet`; this module only
 paints them as ANSI-coloured text and wraps them in embeds.
 """
 
+import re
+
 import discord
 
 from blablalink_union_raid import sheet
+from blablalink_union_raid.text import plain
 
 COLOUR = discord.Colour(0xF2A900)
 BODY = 4000   # an embed description holds 4096 characters
@@ -34,8 +37,37 @@ def paint(text, colour):
     return f"{ESC}[0;{ANSI[colour]}m{text}{RESET}" if colour else text
 
 
+def clean(text, width=None):
+    """One printable line of text other players control, cut to width."""
+    text = plain(str(text))
+    return text if width is None else text[:width]
+
+
+def embed_text(text, width=None):
+    """Plain text with Discord Markdown escaped, cut to width."""
+    text = discord.utils.escape_markdown(clean(text, width))
+    text = re.sub(r"(?<!\\)([\[\]()<>])", r"\\\1", text)
+    if width is not None and len(text) > width:
+        text = text[:width]
+        while (len(text) - len(text.rstrip("\\"))) % 2:
+            text = text[:-1]
+    return text
+
+
+def gone_text(names, limit=1024):
+    """Leavers as one escaped field value, without splitting an escape."""
+    value = ""
+    for name in names:
+        piece = embed_text(name, limit)
+        extra = piece if not value else ", " + piece
+        if len(value) + len(extra) > limit:
+            break
+        value += extra
+    return value
+
+
 def clip(text, width=NAME_WIDTH):
-    text = text.replace("`", "'")
+    text = clean(text).replace("`", "'")
     return text if len(text) <= width else text[:width - 1] + "…"
 
 
@@ -44,7 +76,8 @@ def table_lines(header, left, rows):
 
     Each row is (cells, colours per cell); widths come from the plain text.
     """
-    cells = [header] + [[str(c) for c in r[0]] for r in rows]
+    cells = [[clean(c) for c in header]] \
+        + [[clean(c) for c in r[0]] for r in rows]
     widths = [max(len(row[i]) for row in cells) for i in range(len(header))]
 
     def line(texts, colours):
@@ -63,6 +96,8 @@ def block(header, left, rows):
 
 def grid(title, intro, header, left, rows, footer):
     """The table as embeds, split into complete code blocks as needed."""
+    title, intro, footer = embed_text(title, 256), plain(intro), \
+        embed_text(footer, 2048)
     head, body = table_lines(header, left, rows)
     fence = len("```ansi\n\n```")
     kept, used = [], len(intro) + len(head)
@@ -144,8 +179,9 @@ def history(data, name):
                 "finishers": finishers, "before": before})
         before = hit[0] if hit else None
     if not taken_part:
-        raise Empty(f"No Union Raid member named {name.strip()!r} found. Set "
-                    "your server nickname to your in-game name and try again.")
+        raise Empty(f"No Union Raid member named {plain(name.strip())!r} "
+                    "found. Set your server nickname to your in-game name "
+                    "and try again.")
     rows = []
     for r in reversed(results):
         if r["rank"] is None:
@@ -168,8 +204,9 @@ def history(data, name):
     if ranked:
         best = min(ranked, key=lambda r: r["rank"])
         average = sum(r["rank"] for r in ranked) / len(ranked)
-        intro += (f" · best rank {best['rank']} ({best['season']})"
-                  f" · average {average:.1f}")
+        intro += (f" · best rank {best['rank']} "
+                  f"({embed_text(best['season'])}) "
+                  f"· average {average:.1f}")
     return grid(f"{clip(name.strip(), 32)} · Union Raid history", intro + "\n",
                 HISTORY, HISTORY_LEFT, rows[:SEASONS_SHOWN],
                 "Rank on each season's final day · matched on your nickname")
@@ -212,12 +249,12 @@ def member(data):
         if len(rows) > MAX_RUNS:
             text += f"\n…and {len(rows) - MAX_RUNS} more runs"
         result.append(discord.Embed(
-            title=f"{m['member']} · {data['season']}", description=text,
-            colour=COLOUR))
+            title=embed_text(f"{m['member']} · {data['season']}", 256),
+            description=text, colour=COLOUR))
     footer = f"Updated {data['ingested_at']}"
     if len(members) > 3:
         footer += f" · {len(members)} match, showing 3: be more specific"
-    result[-1].set_footer(text=footer)
+    result[-1].set_footer(text=embed_text(footer, 2048))
     return result
 
 
@@ -225,7 +262,6 @@ def compare(data):
     table = sheet.compare(data)
     result = _grid(table)
     if table.gone:
-        result[-1].add_field(name="No runs this season", value=", ".join(
-            discord.utils.escape_markdown(name)
-            for name in table.gone)[:1000], inline=False)
+        result[-1].add_field(name="No runs this season",
+                             value=gone_text(table.gone), inline=False)
     return result

@@ -159,10 +159,65 @@ class EmbedTest(unittest.TestCase):
             compare.compare(self.old, self.new), "2026-09", "2026-10"))
         built = embeds.compare(data)
         text = self.plain(built)
-        self.assertIn("Carol (was #2)", built[-1].fields[0].value)
+        self.assertIn("Carol \\(was #2\\)", built[-1].fields[0].value)
         self.assertRegex(text, r"1\s+Bob\s+5500\s+↑2\s+\+2900")
         self.assertRegex(text, r"Dave\s.*New!")
         self.assertRegex(text, r"Alice\s.*↓2\s+-2900")
+
+    def hostile(self, data):
+        bad = "\x1b[1;41mRed\x9b31m\n\u202eFake`"
+        for member in data["members"]:
+            member["member"] = bad
+            for entry in member["days"].values():
+                for run in entry["runs"]:
+                    run["boss"] = bad
+        data["season"] = bad
+        return data, bad
+
+    def test_hostile_names_cannot_escape_the_tables(self):
+        data, bad = self.hostile(wrapped(self.new, self.old))
+        built = []
+        for result in (embeds.day(data, 2), embeds.season(data),
+                       embeds.member(data)):
+            built.extend(result)
+        history = {"seasons": [{"name": bad, "ingested_at": "t",
+                                "members": brief(self.new)}]}
+        built.extend(embeds.history(history, "Bob"))
+        text = "\n".join(
+            (e.title or "") + "\n" + (e.description or "") + "\n"
+            + ((e.footer.text or "") if e.footer else "")
+            for e in built)
+        self.assertNotIn("\x1b[1;41m", text)
+        self.assertNotIn("\x9b", text)
+        self.assertNotIn("\u202e", text)
+        self.assertNotIn("Red\n", text)
+        self.assertIsNone(re.search(
+            r"[\x00-\x09\x0b-\x1a\x1c-\x1f\x7f-\x9f"
+            r"\u202a-\u202e\u2066-\u2069]", text))
+
+    def test_leaver_names_cannot_post_links(self):
+        data = json.loads(compare.as_json(
+            compare.compare(self.old, self.new), "2026-09", "2026-10"))
+        gone = "[Click](https://example.invalid)\n# Big"
+        for member in data["members"]:
+            if member["rank"] is None:
+                member["member"] = gone
+        built = embeds.compare(data)
+        value = built[-1].fields[0].value
+        self.assertNotIn("[Click](", value)
+        self.assertNotIn("\n", value)
+        self.assertIn("\\[Click\\]", value)
+        picture = bot.picture(sheet.compare(data))
+        self.assertNotIn("[Click](", picture.fields[0].value)
+
+    def test_embed_titles_are_escaped_and_bounded(self):
+        data = wrapped(self.new, self.old)
+        data["members"] = [dict(data["members"][0],
+                                member="[Click](x)\n# " + "n" * 300)]
+        built = embeds.member(data)
+        self.assertLessEqual(len(built[0].title), 256)
+        self.assertNotIn("[Click](", built[0].title)
+        self.assertNotIn("\n", built[0].title)
 
     def test_long_rankings_stay_within_discord_limits(self):
         data = wrapped(self.new)
@@ -456,7 +511,7 @@ class BotTest(unittest.TestCase):
             compare.compare(self.old, self.new), "2026-09", "2026-10"))
         built = bot.picture(sheet.compare(data))
         self.assertEqual(built.fields[0].name, "No runs this season")
-        self.assertIn("Carol (was #2)", built.fields[0].value)
+        self.assertIn("Carol \\(was #2\\)", built.fields[0].value)
 
 
 @unittest.skipUnless(embeds, "discord.py is not installed")
