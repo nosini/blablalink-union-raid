@@ -6,6 +6,7 @@ import argparse
 import http.client
 import json
 import os
+import stat
 import sys
 import time
 import urllib.error
@@ -88,7 +89,8 @@ def write_private(path, text):
     """Write text to a file only its owner can read."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            os.fchmod(fd, 0o600)
         stream = os.fdopen(fd, "w", encoding="utf-8")
         fd = None
         with stream:

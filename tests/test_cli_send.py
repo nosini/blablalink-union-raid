@@ -176,6 +176,9 @@ class FetchOutputTest(unittest.TestCase):
             self.run_fetch(path)
             self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
 
+    def test_output_to_a_non_regular_file_works(self):
+        self.run_fetch("/dev/null")
+
 
 class PushTest(unittest.TestCase):
     def test_a_bad_url_is_refused_before_the_token_or_a_fetch(self):
