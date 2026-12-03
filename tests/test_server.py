@@ -485,8 +485,16 @@ class SlowConnectionTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         store = Store(Path(directory.name) / "h.sqlite3", threads=True)
-        self.addCleanup(store.close)
-        handler = make_handler(store, threading.Lock(), "w-token", "r-token")
+        lock = threading.Lock()
+
+        def close():
+            # Handler threads outlive shutdown(); closing the connection
+            # while one of them queries it crashes SQLite.
+            with lock:
+                store.close()
+
+        self.addCleanup(close)
+        handler = make_handler(store, lock, "w-token", "r-token")
         handler.HEADER_DEADLINE = header_deadline
 
         class Limited(server.Server):
@@ -507,6 +515,22 @@ class SlowConnectionTest(unittest.TestCase):
             return sock.recv(1) == b""
         except ConnectionResetError:
             return True
+
+    def test_a_trickling_request_line_is_closed(self):
+        self.start(threads=2, header_deadline=0.5)
+        sock = socket.create_connection(("127.0.0.1", self.httpd.server_port), 2)
+        self.addCleanup(sock.close)
+        started = time.monotonic()
+        closed = False
+        for _ in range(40):      # a byte every 0.1 s, never a full line
+            try:
+                sock.sendall(b"G")
+            except OSError:
+                closed = True
+                break
+            time.sleep(0.1)
+        self.assertTrue(closed or self.closed(sock))
+        self.assertLess(time.monotonic() - started, 3)
 
     def test_a_stalled_header_is_closed(self):
         self.start(threads=2, header_deadline=0.3)

@@ -97,43 +97,52 @@ def make_handler(store, lock, write_token, read_token):
         timeout = 10
         HEADER_DEADLINE = 15
 
-        def parse_request(self):
-            """Read the request line and headers under one total deadline.
+        def setup(self):
+            """Start the deadline for the request line and headers.
 
-            A slow client can otherwise keep a slot forever by dribbling one
-            byte per receive timeout; the body of an authorised PUT is not
-            affected because this stops once the headers are parsed.
+            A slow client could otherwise keep a slot forever by sending
+            one byte per receive timeout. It starts here, before the request
+            line is read, and stops once the headers are parsed, so the body
+            of an authorised PUT is not affected.
             """
-            expired = threading.Event()
-            guard = threading.Lock()
-            finished = False
+            super().setup()
+            self._header_guard = threading.Lock()
+            self._headers_done = False
+            self._header_expired = False
+            self._header_timer = threading.Timer(self.HEADER_DEADLINE,
+                                                 self._expire)
+            self._header_timer.daemon = True
+            self._header_timer.start()
 
-            def expire():
-                nonlocal finished
-                with guard:
-                    if finished:
-                        return
-                    expired.set()
-                    try:
-                        self.connection.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
+        def _expire(self):
+            with self._header_guard:
+                if self._headers_done:
+                    return
+                self._header_expired = True
+                try:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
-            timer = threading.Timer(self.HEADER_DEADLINE, expire)
-            timer.daemon = True
-            timer.start()
+        def _stop_deadline(self):
+            with self._header_guard:
+                self._headers_done = True
+            self._header_timer.cancel()
+
+        def parse_request(self):
             try:
                 parsed = super().parse_request()
             except OSError:
                 parsed = False
-            finally:
-                with guard:
-                    finished = True
-                timer.cancel()
-            if expired.is_set():
+            self._stop_deadline()
+            if self._header_expired:
                 self.close_connection = True
                 return False
             return parsed
+
+        def finish(self):
+            self._stop_deadline()   # a request that never got its headers
+            super().finish()
 
         def reply(self, status, text, kind="text/plain", headers=()):
             body = text.encode() if isinstance(text, str) else text
