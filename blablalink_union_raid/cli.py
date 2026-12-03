@@ -80,13 +80,26 @@ def fetch_season(args, client, season_id=None):
     return season_id, result
 
 
+def write_private(path, text):
+    """Write text to a file only its owner can read."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        stream = os.fdopen(fd, "w", encoding="utf-8")
+        fd = None
+        with stream:
+            stream.write(text)
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def cmd_fetch(args):
     client = Client(args.cookies, browser=args.cookies_from_browser)
     _, result = fetch_season(args, client, args.season_id)
     text = json.dumps(result, indent=2, ensure_ascii=False)
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as stream:
-            stream.write(text + "\n")
+        write_private(args.output, text + "\n")
         print(f"wrote {args.output}", file=sys.stderr)
     else:
         print(text)
@@ -173,6 +186,10 @@ def send(url, method, name, token, data=None, force=False):
 
 
 def cmd_push(args):
+    implied = season_id_of(args.season)
+    if args.season_id and implied and str(args.season_id) != implied:
+        raise SystemExit(f"error: --season {args.season} is season {implied}, "
+                         f"not --season-id {args.season_id}")
     token = write_token()  # before any fetching: a login may open a browser
     client = Client(args.cookies, browser=args.cookies_from_browser)
     season_id, result = fetch_season(

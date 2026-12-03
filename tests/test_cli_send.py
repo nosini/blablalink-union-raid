@@ -3,8 +3,12 @@
 """The CLI's send(): where it refuses to send the write token."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+import stat
+import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from blablalink_union_raid import cli
 
@@ -84,6 +88,54 @@ class SendTest(unittest.TestCase):
             cli.send(self.base, "PUT", "S1", "token", b"{}")
         self.assertIn("302", str(raised.exception))
         self.assertEqual([r[1] for r in Recorder.requests], ["/seasons/S1"])
+
+
+class FetchOutputTest(unittest.TestCase):
+    def run_fetch(self, path):
+        args = cli.build_parser().parse_args([
+            "fetch", "--cookies-from-browser", "brave", "-o", path])
+
+        class Fetching(cli.Client):
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def current_season(self, *args):
+                return {"GetUnionRaidData": {"code": 0, "data": {}}}
+
+        with mock.patch.object(cli, "Client", Fetching), \
+                mock.patch.object(cli, "season_list", return_value=[]):
+            cli.cmd_fetch(args)
+
+    def test_output_is_private_for_a_new_file(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, "raid.json")
+            self.run_fetch(path)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
+    def test_output_tightens_an_existing_file(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, "raid.json")
+            open(path, "w").close()
+            os.chmod(path, 0o644)
+            self.run_fetch(path)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
+
+class PushTest(unittest.TestCase):
+    def test_a_name_and_a_different_id_are_refused_before_any_call(self):
+        args = cli.build_parser().parse_args([
+            "push", "--url", "https://raid.example", "--season", "S46",
+            "--season-id", "1000047", "--cookies-from-browser", "brave"])
+        with mock.patch.object(cli, "Client") as client, \
+                mock.patch.object(cli, "write_token") as token, \
+                mock.patch.object(cli, "send") as send:
+            with self.assertRaises(SystemExit) as raised:
+                cli.cmd_push(args)
+        self.assertIn("S46", str(raised.exception))
+        self.assertIn("1000047", str(raised.exception))
+        client.assert_not_called()
+        token.assert_not_called()
+        send.assert_not_called()
 
 
 if __name__ == "__main__":
