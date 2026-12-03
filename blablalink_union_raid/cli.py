@@ -142,6 +142,11 @@ def season_id_of(name):
     return None
 
 
+def stored_name(name):
+    """S46 for s46, so a lower-case season name is stored once."""
+    return "S" + name[1:] if season_id_of(name) is not None else name
+
+
 def write_token():
     """RAID_WRITE_TOKEN, or the OpenBao secret when BLABLALINK_UNION_RAID=
     openbao is set."""
@@ -202,6 +207,7 @@ def send(url, method, name, token, data=None, force=False):
 
 
 def cmd_push(args):
+    check_url(args.url)  # fail on a typo before a login or a fetch
     implied = season_id_of(args.season)
     if args.season_id and implied and str(args.season_id) != implied:
         raise SystemExit(f"error: --season {args.season} is season {implied}, "
@@ -210,7 +216,8 @@ def cmd_push(args):
     client = Client(args.cookies, browser=args.cookies_from_browser)
     season_id, result = fetch_season(
         args, client, args.season_id or season_id_of(args.season))
-    name = args.season or season_name(season_id or "")
+    name = stored_name(args.season) if args.season \
+        else season_name(season_id or "")
     if not name:
         raise SystemExit("error: couldn't tell which season this is; give "
                          "--season, e.g. S47")

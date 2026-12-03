@@ -350,7 +350,8 @@ class PushTest(unittest.TestCase):
                 return response
 
         args = cli.build_parser().parse_args([
-            "push", "--url", "http://x", *(options or ("--season", "S47")),
+            "push", "--url", "https://raid.example",
+            *(options or ("--season", "S47")),
             "--cookies-from-browser", "brave"])
         out = io.StringIO()
         with mock.patch.object(cli, "Client", Fetching), \
@@ -383,6 +384,10 @@ class PushTest(unittest.TestCase):
         send, _ = self.run_push(self.season(), "--force", now=41 * DAY)
         self.assertEqual(self.calls, [("current",)])
         self.assertEqual(send.call_args[0][2], "S48")
+
+    def test_a_lowercase_name_is_stored_in_upper_case(self):
+        send, _ = self.run_push(self.season(), "--season", "s47")
+        self.assertEqual(send.call_args[0][2], "S47")
 
     def test_empty_season_is_not_sent_and_does_not_fail(self):
         send, text = self.run_push({"GetUnionRaidData": {

@@ -21,6 +21,8 @@ Member views stay coloured text in every style.
 import asyncio
 import io
 import os
+import sys
+import traceback
 from urllib.parse import urlencode, urlsplit
 
 import aiohttp
@@ -294,6 +296,8 @@ bot.tree.add_command(raid)
 @bot.tree.error
 async def on_error(interaction: discord.Interaction, error: Exception):
     """Answer a command that failed outside its own error handling."""
+    traceback.print_exception(type(error), error, error.__traceback__,
+                              file=sys.stderr)
     message = "Something went wrong; try again later."
     try:
         if interaction.response.is_done():

@@ -3,6 +3,8 @@
 """The Discord bot's embeds; needs discord.py, skipped without it."""
 
 import asyncio
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -164,6 +166,22 @@ class EmbedTest(unittest.TestCase):
         self.assertEqual(len(built), 3)
         self.assertIn("6 match", built[-1].footer.text)
 
+    def test_the_member_footer_counts_the_embeds_actually_shown(self):
+        members = []
+        for i in range(4):
+            runs = [{"run": j + 1, "boss": "b" * 200, "damage": 10**6,
+                     "final_hit": True} for j in range(30)]
+            members.append({
+                "openid": str(i), "member": "n" * 300, "rank": i + 1,
+                "total": 30 * 10**6, "level": 500, "previous": {},
+                "days": {"1": {"total": 30 * 10**6, "runs": runs}}})
+        data = {"season": "S" * 300, "ingested_at": "t",
+                "compared_with": None, "members": members}
+        with mock.patch.object(embeds, "TOTAL_LIMIT", 3000):
+            built = embeds.member(data)
+        self.assertEqual(len(built), 2)
+        self.assertIn("showing 2", built[-1].footer.text)
+
     def test_compare_lists_leavers(self):
         data = json.loads(compare.as_json(
             compare.compare(self.old, self.new), "2026-09", "2026-10"))
@@ -206,6 +224,21 @@ class EmbedTest(unittest.TestCase):
             r"\u202a-\u202e\u2066-\u2069]", text))
         self.assertTrue(all((e.description or "").count("```") % 2 == 0
                             for e in built))
+
+    def test_footers_use_cleaned_text_without_markdown_escapes(self):
+        data = wrapped(self.new, self.old)
+        data["compared_with"] = "S_45(wide)"
+        data["ingested_at"] = "a_b(c)"
+        season = embeds.season(data)
+        self.assertIn("S_45(wide)", season[-1].footer.text)
+        self.assertNotIn("\\", season[-1].footer.text)
+        picture = bot.picture(sheet.season(data))
+        self.assertNotIn("\\", picture.footer.text)
+        member = embeds.member({
+            "season": "S1", "ingested_at": "a_b(c)", "compared_with": None,
+            "members": data["members"][:1]})
+        self.assertIn("Updated a_b(c)", member[-1].footer.text)
+        self.assertNotIn("\\", member[-1].footer.text)
 
     def test_embed_text_escapes_every_markdown_character(self):
         source = "\\*_~`|[]()<>#-"
@@ -650,11 +683,18 @@ class BotTest(unittest.TestCase):
             response=mock.Mock(is_done=mock.Mock(return_value=True),
                                send_message=mock.AsyncMock()),
             followup=mock.Mock(send=mock.AsyncMock()))
-        asyncio.run(bot.on_error(interaction, ValueError("secret")))
+        errors = io.StringIO()
+        try:
+            raise ValueError("secret")
+        except ValueError as error:
+            with contextlib.redirect_stderr(errors):
+                asyncio.run(bot.on_error(interaction, error))
         args, kwargs = interaction.followup.send.await_args
         self.assertNotIn("secret", args[0])
         self.assertTrue(kwargs["ephemeral"])
         self.assertTrue(kwargs["suppress_embeds"])
+        self.assertIn("Traceback", errors.getvalue())
+        self.assertIn("ValueError: secret", errors.getvalue())
 
     def test_the_tree_error_handler_answers_before_defer(self):
         interaction = mock.Mock(

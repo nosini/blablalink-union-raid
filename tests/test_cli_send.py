@@ -178,6 +178,20 @@ class FetchOutputTest(unittest.TestCase):
 
 
 class PushTest(unittest.TestCase):
+    def test_a_bad_url_is_refused_before_the_token_or_a_fetch(self):
+        args = cli.build_parser().parse_args([
+            "push", "--url", "http://raid.example", "--season", "S46",
+            "--cookies-from-browser", "brave"])
+        with mock.patch.object(cli, "Client") as client, \
+                mock.patch.object(cli, "write_token") as token, \
+                mock.patch.object(cli, "send") as send:
+            with self.assertRaises(SystemExit) as raised:
+                cli.cmd_push(args)
+        self.assertIn("--url", str(raised.exception))
+        client.assert_not_called()
+        token.assert_not_called()
+        send.assert_not_called()
+
     def test_a_name_and_a_different_id_are_refused_before_any_call(self):
         args = cli.build_parser().parse_args([
             "push", "--url", "https://raid.example", "--season", "S46",

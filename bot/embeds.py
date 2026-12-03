@@ -312,6 +312,8 @@ def member(data):
                                     colour=COLOUR))
     if not result:
         raise Empty("No member fits in one message.")
+    if len(members) > 3:
+        footer = footer.replace("showing 3", f"showing {len(result)}")
     result[-1].set_footer(text=footer)
     return result
 
