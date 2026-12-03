@@ -21,7 +21,7 @@ class MainTest(unittest.TestCase):
         env = {"RAID_WRITE_TOKEN": write, "RAID_READ_TOKEN": read,
                "RAID_DB": self.db if db is None else db}
         with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(server, "ThreadingHTTPServer") as httpd:
+                mock.patch.object(server, "Server") as httpd:
             server.main()
         return httpd
 

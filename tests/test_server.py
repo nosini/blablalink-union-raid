@@ -12,7 +12,7 @@ from unittest import mock
 import urllib.error
 import urllib.request
 
-from blablalink_union_raid import card, sheet
+from blablalink_union_raid import card, server, sheet
 from blablalink_union_raid.history import Store
 from blablalink_union_raid.server import make_handler
 
@@ -27,10 +27,11 @@ FIXTURES = Path(__file__).parent / "fixtures"
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
-        store = Store(Path(self.dir.name) / "h.sqlite3")
+        store = self.store = Store(Path(self.dir.name) / "h.sqlite3")
         store.db.close()
         import sqlite3
         store.db = sqlite3.connect(store.path, check_same_thread=False)
+        server._PNG_CACHE.clear()
         handler = make_handler(store, threading.Lock(), "w-token", "r-token")
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -261,6 +262,39 @@ class ServerTest(unittest.TestCase):
                                      "r-token")
         self.assertEqual(status, 200)
         self.assertEqual(body, drawn)
+
+    def test_the_handler_has_a_timeout_and_bounded_threads(self):
+        self.assertEqual(
+            make_handler(None, threading.Lock(), "w", "r").timeout, 10)
+        self.assertGreaterEqual(server.Server.max_threads, 32)
+
+    def test_card_png_is_cached_by_content_not_cache_buster(self):
+        self.put("S1", "season.json")
+        calls = []
+
+        def draw(table):
+            calls.append(table)
+            return b"\x89PNG" + str(len(calls)).encode()
+
+        with mock.patch.object(card, "png", side_effect=draw):
+            first = self.fetch("/card.png?v=1", "r-token")
+            second = self.fetch("/card.png?v=2", "r-token")
+            self.assertEqual(first[0], 200)
+            self.assertEqual(first[1], second[1])
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(self.put("S2", "season2.json")[0], 200)
+            third = self.fetch("/card.png?v=3", "r-token")
+            self.assertEqual(third[0], 200)
+            self.assertEqual(len(calls), 2)
+
+    def test_a_long_cache_buster_is_ignored(self):
+        self.put("S1", "season.json")
+        long = "x" * 33
+        page = self.call("GET", f"/card?season=S1&v={long}", "r-token")[1]
+        self.assertNotIn(long, page)
+        short = "x" * 32
+        page = self.call("GET", f"/card?season=S1&v={short}", "r-token")[1]
+        self.assertIn(short, page)
 
     def test_the_compare_json_carries_the_cache_buster(self):
         """The card link needs `v`; a compare has no single season time."""

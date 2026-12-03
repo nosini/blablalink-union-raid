@@ -24,6 +24,7 @@ Graph tags describe the sheet, `/card.png` with the whole sheet as one image; an
 read the raid data.
 """
 
+from collections import OrderedDict
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -43,6 +44,26 @@ from .model import DataError, days, parse
 MAX_BODY = 20 * 1024 * 1024
 NAME = re.compile(r"[\w.\-]{1,64}")
 DATA_KEYS = ("GetUnionRaidData", "GetUnionRaidDataOfGuildSeason")
+
+_PNG_CACHE = OrderedDict()
+_PNG_CACHE_LOCK = threading.Lock()
+_PNG_CACHE_SIZE = 16
+
+
+def cached_png(table):
+    """Rendered bytes keyed by the sheet's content, not its cache buster."""
+    key = repr(table)
+    with _PNG_CACHE_LOCK:
+        if key in _PNG_CACHE:
+            _PNG_CACHE.move_to_end(key)
+            return _PNG_CACHE[key]
+    image = card.png(table)
+    with _PNG_CACHE_LOCK:
+        _PNG_CACHE[key] = image
+        _PNG_CACHE.move_to_end(key)
+        while len(_PNG_CACHE) > _PNG_CACHE_SIZE:
+            _PNG_CACHE.popitem(last=False)
+    return image
 
 
 def raid_data(data):
@@ -67,6 +88,7 @@ def make_handler(store, lock, write_token, read_token):
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "union-raid"
+        timeout = 10
 
         def reply(self, status, text, kind="text/plain", headers=()):
             body = text.encode() if isinstance(text, str) else text
@@ -247,6 +269,8 @@ def make_handler(store, lock, write_token, read_token):
                 return
             params = {k: query[k] for k in ("v", "season", "day", "from", "to")
                       if k in query}
+            if len(params.get("v", "")) > 32:
+                del params["v"]
             try:
                 with lock:
                     if "from" in query and "to" in query:
@@ -265,7 +289,7 @@ def make_handler(store, lock, write_token, read_token):
                 return self.reply(404, f"{exc}\n")
             if path == "/card.png":
                 try:
-                    image = card.png(table)
+                    image = cached_png(table)
                 except card.CardError as exc:
                     return self.reply(500, f"{exc}\n")
                 return self.reply(200, image, "image/png",
@@ -280,6 +304,30 @@ def make_handler(store, lock, write_token, read_token):
             pass
 
     return Handler
+
+
+class Server(ThreadingHTTPServer):
+    """A server with a fixed number of request threads."""
+
+    max_threads = 32
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._slots = threading.BoundedSemaphore(self.max_threads)
+
+    def process_request(self, request, client_address):
+        self._slots.acquire()
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 def _token(name):
@@ -304,7 +352,7 @@ def main():
     store.db = sqlite3.connect(store.path, check_same_thread=False)
     store.db.execute("PRAGMA foreign_keys = ON")
     handler = make_handler(store, threading.Lock(), write_token, read_token)
-    ThreadingHTTPServer(("0.0.0.0", 8080), handler).serve_forever()
+    Server(("0.0.0.0", 8080), handler).serve_forever()
 
 
 if __name__ == "__main__":

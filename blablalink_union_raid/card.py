@@ -21,6 +21,7 @@ import html
 import io
 import json
 import os
+import threading
 from urllib.parse import urlencode
 
 NAME_CHARS = 13       # an IGN is clipped to this many characters
@@ -112,29 +113,32 @@ class _Fonts:
 
 
 _FONTS = None
+_LOCK = threading.RLock()   # FreeType faces are not safe to share across threads
 
 
 def fonts():
     global _FONTS
-    if _FONTS is None:
-        _FONTS = _Fonts()
-    return _FONTS
+    with _LOCK:
+        if _FONTS is None:
+            _FONTS = _Fonts()
+        return _FONTS
 
 
 def _layout(table):
     """(width, height, column widths, drawn cell texts) of the image."""
-    pen = fonts()
-    ign = table.header.index("IGN") if "IGN" in table.header else None
-    cells = [[pen.clip(str(c)) if i == ign else str(c)
-              for i, c in enumerate(values)] for values, _ in table.rows]
-    columns = [int(max(pen.length(text)
-                       for text in [str(table.header[i])] +
-                       [row[i] for row in cells])) + 2 * GAP
-               for i in range(len(table.header))]
-    width = 2 * PAD + sum(columns)
-    height = (PAD + TITLE_H + INTRO_H + HEAD_H + len(cells) * ROW_H
-              + FOOTER_H + PAD)
-    return width, height, columns, cells
+    with _LOCK:
+        pen = fonts()
+        ign = table.header.index("IGN") if "IGN" in table.header else None
+        cells = [[pen.clip(str(c)) if i == ign else str(c)
+                  for i, c in enumerate(values)] for values, _ in table.rows]
+        columns = [int(max(pen.length(text)
+                           for text in [str(table.header[i])] +
+                           [row[i] for row in cells])) + 2 * GAP
+                   for i in range(len(table.header))]
+        width = 2 * PAD + sum(columns)
+        height = (PAD + TITLE_H + INTRO_H + HEAD_H + len(cells) * ROW_H
+                  + FOOTER_H + PAD)
+        return width, height, columns, cells
 
 
 def png(table):
@@ -143,38 +147,39 @@ def png(table):
         from PIL import Image, ImageDraw
     except ImportError as exc:
         raise CardError("Pillow is not installed") from exc
-    width, height, columns, cells = _layout(table)
-    pen = fonts()
-    image = Image.new("RGB", (width, height), PAPER)
-    draw = ImageDraw.Draw(image)
+    with _LOCK:
+        width, height, columns, cells = _layout(table)
+        pen = fonts()
+        image = Image.new("RGB", (width, height), PAPER)
+        draw = ImageDraw.Draw(image)
 
-    def text(xy, value, name, colour):
-        draw.text(xy, str(value), font=pen.font(name), fill=colour)
+        def text(xy, value, name, colour):
+            draw.text(xy, str(value), font=pen.font(name), fill=colour)
 
-    y = PAD
-    text((PAD, y), table.title, "title", ACCENT)
-    y += TITLE_H
-    text((PAD, y), table.intro.replace("**", ""), "intro", MUTED)
-    y += INTRO_H
-    for i, head in enumerate(table.header):
-        x = PAD + sum(columns[:i]) + (GAP if i in table.left else
-                                      int(columns[i] - GAP
-                                          - pen.length(head)))
-        text((x, y), head, "body", ACCENT)
-    y += HEAD_H
-    for number, ((_, colours), row) in enumerate(zip(table.rows, cells)):
-        if number % 2:      # a faint zebra line to follow the rows
-            draw.rectangle((0, y, width, y + ROW_H), fill=ZEBRA)
-        for i, value in enumerate(row):
+        y = PAD
+        text((PAD, y), table.title, "title", ACCENT)
+        y += TITLE_H
+        text((PAD, y), table.intro.replace("**", ""), "intro", MUTED)
+        y += INTRO_H
+        for i, head in enumerate(table.header):
             x = PAD + sum(columns[:i]) + (GAP if i in table.left else
                                           int(columns[i] - GAP
-                                              - pen.length(value)))
-            text((x, y), value, "body", COLOURS[colours[i]])
-        y += ROW_H
-    text((PAD, height - FOOTER_H), table.footer, "footer", MUTED)
-    out = io.BytesIO()
-    image.save(out, "PNG")
-    return out.getvalue()
+                                              - pen.length(head)))
+            text((x, y), head, "body", ACCENT)
+        y += HEAD_H
+        for number, ((_, colours), row) in enumerate(zip(table.rows, cells)):
+            if number % 2:      # a faint zebra line to follow the rows
+                draw.rectangle((0, y, width, y + ROW_H), fill=ZEBRA)
+            for i, value in enumerate(row):
+                x = PAD + sum(columns[:i]) + (GAP if i in table.left else
+                                              int(columns[i] - GAP
+                                                  - pen.length(value)))
+                text((x, y), value, "body", COLOURS[colours[i]])
+            y += ROW_H
+        text((PAD, height - FOOTER_H), table.footer, "footer", MUTED)
+        out = io.BytesIO()
+        image.save(out, "PNG")
+        return out.getvalue()
 
 
 def _component(table, url):
