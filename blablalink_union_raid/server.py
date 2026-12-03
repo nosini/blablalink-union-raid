@@ -30,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
+import socket
 import sys
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -94,6 +95,45 @@ def make_handler(store, lock, write_token, read_token):
     class Handler(BaseHTTPRequestHandler):
         server_version = "union-raid"
         timeout = 10
+        HEADER_DEADLINE = 15
+
+        def parse_request(self):
+            """Read the request line and headers under one total deadline.
+
+            A slow client can otherwise keep a slot forever by dribbling one
+            byte per receive timeout; the body of an authorised PUT is not
+            affected because this stops once the headers are parsed.
+            """
+            expired = threading.Event()
+            guard = threading.Lock()
+            finished = False
+
+            def expire():
+                nonlocal finished
+                with guard:
+                    if finished:
+                        return
+                    expired.set()
+                    try:
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+            timer = threading.Timer(self.HEADER_DEADLINE, expire)
+            timer.daemon = True
+            timer.start()
+            try:
+                parsed = super().parse_request()
+            except OSError:
+                parsed = False
+            finally:
+                with guard:
+                    finished = True
+                timer.cancel()
+            if expired.is_set():
+                self.close_connection = True
+                return False
+            return parsed
 
         def reply(self, status, text, kind="text/plain", headers=()):
             body = text.encode() if isinstance(text, str) else text
@@ -355,13 +395,18 @@ class Server(ThreadingHTTPServer):
     """A server with a fixed number of request threads."""
 
     max_threads = 32
+    SLOT_TIMEOUT = 1
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._slots = threading.BoundedSemaphore(self.max_threads)
 
     def process_request(self, request, client_address):
-        self._slots.acquire()
+        if not self._slots.acquire(timeout=self.SLOT_TIMEOUT):
+            # No thread for this one: the alternative is blocking the accept
+            # loop, which would also stop shutdown().
+            self.shutdown_request(request)
+            return
         try:
             super().process_request(request, client_address)
         except BaseException:

@@ -8,8 +8,10 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import urllib.error
@@ -300,11 +302,6 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body, drawn)
 
-    def test_the_handler_has_a_timeout_and_bounded_threads(self):
-        self.assertEqual(
-            make_handler(None, threading.Lock(), "w", "r").timeout, 10)
-        self.assertGreaterEqual(server.Server.max_threads, 32)
-
     def test_card_png_is_cached_by_content_not_cache_buster(self):
         self.put("S1", "season.json")
         calls = []
@@ -478,6 +475,77 @@ class ServerTest(unittest.TestCase):
                     self.assertNotIn("og:image:width", page)
                 finally:
                     card._FONTS = None
+
+
+class SlowConnectionTest(unittest.TestCase):
+    """The accept loop keeps serving while a client stalls or trickles."""
+
+    def start(self, threads, header_deadline, slot_timeout=1):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        store = Store(Path(directory.name) / "h.sqlite3", threads=True)
+        self.addCleanup(store.close)
+        handler = make_handler(store, threading.Lock(), "w-token", "r-token")
+        handler.HEADER_DEADLINE = header_deadline
+
+        class Limited(server.Server):
+            max_threads = threads
+            SLOT_TIMEOUT = slot_timeout
+
+        self.httpd = Limited(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+        self.base = f"http://127.0.0.1:{self.httpd.server_port}"
+
+    def closed(self, sock):
+        sock.settimeout(2)
+        try:
+            return sock.recv(1) == b""
+        except ConnectionResetError:
+            return True
+
+    def test_a_stalled_header_is_closed(self):
+        self.start(threads=2, header_deadline=0.3)
+        sock = socket.create_connection(("127.0.0.1", self.httpd.server_port), 2)
+        self.addCleanup(sock.close)
+        sock.sendall(b"GET /seasons HTTP/1.0\r\nX-Pad: ")
+        time.sleep(0.6)
+        self.assertTrue(self.closed(sock))
+
+    def test_a_trickling_header_does_not_block_another_request(self):
+        self.start(threads=1, header_deadline=0.6, slot_timeout=2)
+        slow = socket.create_connection(("127.0.0.1", self.httpd.server_port), 2)
+        self.addCleanup(slow.close)
+        slow.sendall(b"GET /seasons HTTP/1.0\r\nX-Pad: ")
+        stop = threading.Event()
+
+        def trickle():
+            for _ in range(30):
+                if stop.wait(0.08):
+                    return
+                try:
+                    slow.sendall(b"x")
+                except OSError:
+                    return
+
+        drip = threading.Thread(target=trickle, daemon=True)
+        drip.start()
+        self.addCleanup(drip.join, 2)
+        self.addCleanup(stop.set)
+        time.sleep(0.1)
+        request = urllib.request.Request(
+            self.base + "/seasons",
+            headers={"Authorization": "Bearer r-token"})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            self.assertIn(b"no seasons", response.read())
+        stop.set()
+        drip.join(2)
+        self.assertFalse(drip.is_alive())
+        self.assertTrue(self.closed(slow))
 
 
 if __name__ == "__main__":
