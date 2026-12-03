@@ -264,6 +264,21 @@ class IsRunningTest(unittest.TestCase):
         self.assertFalse(is_running(
             {"start_ts": 0, "caculate_ts": 110 * DAY}, 100 * DAY))
 
+    def test_booleans_and_infinities_are_not_timestamps(self):
+        self.assertFalse(is_running(
+            {"start_ts": True, "caculate_ts": 110 * DAY}, 100 * DAY))
+        self.assertFalse(is_running({"start_ts": float("inf")}, 100 * DAY))
+        self.assertFalse(is_running({"start_ts": "x"}, 100 * DAY))
+
+    def test_a_negative_calculation_time_falls_back_to_the_end(self):
+        self.assertTrue(is_running(
+            {"start_ts": 90 * DAY, "caculate_ts": -1,
+             "end_ts": 100 * DAY}, 95 * DAY))
+
+    def test_an_end_before_the_start_is_not_running(self):
+        self.assertFalse(is_running(
+            {"start_ts": 90 * DAY, "end_ts": 89 * DAY}, 90 * DAY))
+
 
 class ChooseSeasonTest(unittest.TestCase):
     def choose(self, season_id, now, seasons=SEASONS):

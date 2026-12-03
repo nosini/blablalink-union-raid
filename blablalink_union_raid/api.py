@@ -67,10 +67,14 @@ def season_list(timeout=30):
 
 
 def _ts(season, key):
-    try:
-        return int(season.get(key))
-    except (TypeError, ValueError):
+    value = season.get(key)
+    if isinstance(value, bool):
         return 0
+    try:
+        value = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return value if value > 0 else 0
 
 
 def newest_season(seasons, now):
@@ -89,7 +93,7 @@ def is_running(season, now):
     start = _ts(season, "start_ts")
     calc = (_ts(season, "caculate_ts") or _ts(season, "calculate_ts")
             or _ts(season, "end_ts"))
-    return 0 < start <= now <= calc + DAY if calc else False
+    return 0 < start <= calc and now <= calc + DAY
 
 
 def browser_cookies(spec):
