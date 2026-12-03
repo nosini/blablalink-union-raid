@@ -104,6 +104,7 @@ class Store:
         """Store a season. Saving a name again replaces its runs, keeping its
         place in the history, so a running season can be ingested repeatedly.
         """
+        when = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
         with self.db:
             row = self.db.execute(
                 "SELECT id FROM seasons WHERE name = ?", (name,)).fetchone()
@@ -113,11 +114,11 @@ class Store:
                     "DELETE FROM runs WHERE season_id = ?", (season_id,))
                 self.db.execute(
                     "UPDATE seasons SET ingested_at = ? WHERE id = ?",
-                    (time.strftime("%Y-%m-%d %H:%M:%S"), season_id))
+                    (when, season_id))
             else:
                 season_id = self.db.execute(
                     "INSERT INTO seasons (name, ingested_at) VALUES (?, ?)",
-                    (name, time.strftime("%Y-%m-%d %H:%M:%S"))).lastrowid
+                    (name, when)).lastrowid
             self.db.executemany(
                 "INSERT INTO runs (season_id, openid, nickname, day, number, "
                 "boss_id, boss_name, difficulty, level, step, damage, "

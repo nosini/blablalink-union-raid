@@ -198,6 +198,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.names(), ["s1", "s2"])
         self.assertEqual(len(store.load("s1")), 3)  # not 6
 
+    def test_ingested_at_is_stored_in_utc(self):
+        store = Store(self.path)
+        store.save("s1", parse(OLD))
+        when = store.seasons()[0][1]
+        self.assertRegex(when, r"^\d{4}-\d{2}-\d{2} "
+                               r"\d{2}:\d{2}:\d{2} UTC$")
+
     def test_unicode_digits_in_a_season_name_are_plain_text(self):
         self.assertEqual(season_order("S1²")[-2:], ["²", "S1²"])
         self.assertLess(season_order("S01"), season_order("S1"))
