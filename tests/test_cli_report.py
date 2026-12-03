@@ -30,8 +30,14 @@ class ReportTest(unittest.TestCase):
             self.assertIn("--day", str(raised.exception))
 
     def test_a_member_id_matches_ignoring_case(self):
-        out = self.run_cli("report", str(FIXTURES / "season.json"),
-                           "--member", "O1", "--format", "json")
+        data = json.loads((FIXTURES / "season.json").read_text())
+        text = json.dumps(data).replace('"o1"', '"Ab-1"')
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, "raid.json")
+            with open(path, "w", encoding="utf-8") as stream:
+                stream.write(text)
+            out = self.run_cli("report", path, "--member", "aB-1",
+                               "--format", "json")
         self.assertEqual([m["member"] for m in json.loads(out)], ["Alice"])
 
     def test_invalid_json_is_a_clean_error(self):
