@@ -180,7 +180,8 @@ def send(url, method, name, token, data=None, force=False):
         method=method, data=data,
         headers={"Authorization": f"Bearer {token}",
                  "Content-Type": "application/json"})
-    opener = urllib.request.build_opener(openbao.NoRedirect())
+    opener = urllib.request.build_opener(
+        openbao.NoRedirect(), urllib.request.ProxyHandler({}))
     try:
         with opener.open(request, timeout=60) as response:
             print(response.read().decode(errors="replace").strip())

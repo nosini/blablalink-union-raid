@@ -47,6 +47,18 @@ class Recorder(BaseHTTPRequestHandler):
         pass
 
 
+class ProxyRecorder(BaseHTTPRequestHandler):
+    requests = []
+
+    def do_PUT(self):
+        type(self).requests.append(self.path)
+        self.send_response(502)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
 class SendTest(unittest.TestCase):
     def setUp(self):
         Recorder.requests = []
@@ -82,6 +94,21 @@ class SendTest(unittest.TestCase):
 
     def test_http_on_loopback_is_allowed(self):
         cli.send(self.base, "DELETE", "S1", "token")
+        self.assertEqual(Recorder.requests[0][1], "/seasons/S1")
+
+    def test_a_loopback_request_never_uses_a_proxy(self):
+        ProxyRecorder.requests = []
+        proxy = ThreadingHTTPServer(("127.0.0.1", 0), ProxyRecorder)
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{proxy.server_port}"
+            with mock.patch.dict(os.environ, {
+                    "http_proxy": url, "no_proxy": ""}, clear=True):
+                cli.send(self.base, "PUT", "S1", "token", b"{}")
+        finally:
+            proxy.shutdown()
+            proxy.server_close()
+        self.assertEqual(ProxyRecorder.requests, [])
         self.assertEqual(Recorder.requests[0][1], "/seasons/S1")
 
     def test_a_non_utf8_answer_does_not_crash(self):
