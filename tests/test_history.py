@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 import contextlib
+import csv
 import io
 import json
 import os
@@ -89,6 +90,23 @@ class Compare(unittest.TestCase):
         new = [member("a", "New name", 10)]
         (change,) = compare.compare(old, new)
         self.assertEqual((change.nickname, change.status), ("New name", "same"))
+
+    def test_csv_text_columns_cannot_start_a_formula(self):
+        values = ["=1+1", "+1", "-2+3", "@SUM(1,2)", "\t=1", "  =1"]
+        old = [member(value, value, 10) for value in values]
+        rows = list(csv.reader(io.StringIO(
+            compare.as_csv(compare.compare(old, old)))))
+        for row in rows[1:]:
+            self.assertTrue(row[0].startswith("'"), row)
+            self.assertTrue(row[1].startswith("'"), row)
+            self.assertFalse(row[6].startswith("'"))
+
+    def test_the_text_table_drops_terminal_escapes(self):
+        old = [member("a", "Bad\x1b[31m\nName", 10)]
+        changes = compare.compare(old, old)
+        text = compare.table(changes, "old\x1b[31m\nname",
+                             "new\x1b[31m\nname")
+        self.assertNotIn("\x1b", text)
 
     def test_renderers(self):
         changes = compare.compare(parse(OLD), parse(NEW))

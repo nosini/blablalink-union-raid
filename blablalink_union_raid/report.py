@@ -12,6 +12,7 @@ import json
 
 from .compare import compare as diff, _ranks
 from .model import days
+from .text import csv_cell, plain
 
 
 def _runs(member, day):
@@ -30,6 +31,9 @@ def _changes(members, previous):
 
 
 def _grid(title, header, rows, left=(0,)):
+    title = plain(str(title))
+    header = [plain(str(cell)) for cell in header]
+    rows = [[plain(str(cell)) for cell in row] for row in rows]
     cols = list(zip(header, *rows))
     widths = [max(len(c) for c in col) for col in cols]
 
@@ -96,7 +100,7 @@ def _season(members, previous, previous_name, only=None):
     if absent:
         absent.sort(key=lambda c: c.prev_rank)
         text += "\n\nNo runs this season: " + ", ".join(
-            f"{c.nickname} (was #{c.prev_rank})" for c in absent)
+            f"{plain(c.nickname)} (was #{c.prev_rank})" for c in absent)
     return text
 
 
@@ -111,11 +115,12 @@ def runs_csv(members, day=None, previous=None, previous_name="", only=None):
         for r in m.runs:
             if day is not None and r.day != day:
                 continue
-            writer.writerow([m.openid, m.nickname, r.day, r.number,
-                             r.boss_name, r.difficulty, r.level, r.damage,
+            writer.writerow([csv_cell(m.openid), csv_cell(m.nickname),
+                             r.day, r.number, csv_cell(r.boss_name),
+                             r.difficulty, r.level, r.damage,
                              int(r.final_hit),
-                             ";".join(map(str, r.elements)), r.boss_icon,
-                             r.monster_model_id,
+                             ";".join(map(str, r.elements)),
+                             csv_cell(r.boss_icon), r.monster_model_id,
                              json.dumps(r.squad, separators=(",", ":"))])
     return out.getvalue()
 
@@ -137,7 +142,7 @@ def summary_csv(members, day=None, previous=None, previous_name="", only=None):
             if day is not None and d != day:
                 continue
             runs = _runs(m, d)
-            row = ([m.openid, m.nickname, d] + runs
+            row = ([csv_cell(m.openid), csv_cell(m.nickname), d] + runs
                    + [""] * (width - len(runs))
                    + [m.day_total(d), m.total, m.level])
             if previous is not None and day is None:

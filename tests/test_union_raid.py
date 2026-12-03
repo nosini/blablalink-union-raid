@@ -3,6 +3,7 @@
 """Tests with synthetic data shaped like the website's own union raid data."""
 
 import contextlib
+import csv
 import io
 import json
 from pathlib import Path
@@ -123,6 +124,31 @@ class Reports(unittest.TestCase):
         self.assertEqual(run["squad"][0]["tid"], 301001)
         self.assertEqual((run["elements"], run["boss_icon"]),
                          ([500001], "bbg001_boss_intercept"))
+
+    def test_csv_text_columns_cannot_start_a_formula(self):
+        values = ["=1+1", "+1", "-2+3", "@SUM(1,2)", "\t=1", "  =1"]
+        members = parse({"participate_data": [
+            {"openid": name, "nickname": name, "day": 0,
+             "total_damage": 1, "name_localvalues": {"en": name},
+             "icon_id": name} for name in values]})
+        runs = list(csv.reader(io.StringIO(report.runs_csv(members))))
+        for row in runs[1:]:
+            for column in (0, 1, 4, 10):
+                self.assertTrue(row[column].startswith("'"), row)
+            self.assertFalse(row[7].startswith("'"))
+        summary = list(csv.reader(io.StringIO(
+            report.summary_csv(members))))
+        for row in summary[1:]:
+            for column in (0, 1):
+                self.assertTrue(row[column].startswith("'"), row)
+
+    def test_the_text_table_drops_terminal_escapes(self):
+        members = parse({"participate_data": [{
+            "openid": "x", "nickname": "Bad\x1b[31m\nName", "day": 0,
+            "total_damage": 1}]})
+        text = report.table(members)
+        self.assertNotIn("\x1b", text)
+        self.assertIn("Bad", text)
 
     def test_json(self):
         data = json.loads(report.as_json(self.members))

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import io
 import json
 
+from .text import csv_cell, plain
+
 
 @dataclass
 class Change:
@@ -106,13 +108,15 @@ def table(changes, old_name, new_name):
                f"{c.prev_total:,}" if c.prev_rank else "-",
                f"{c.delta:+,}" if c.rank and c.prev_rank else ""]
             for c in changes]
+    header = [plain(str(cell)) for cell in header]
+    rows = [[plain(str(cell)) for cell in row] for row in rows]
     widths = [max(len(r[i]) for r in [header] + rows)
               for i in range(len(header))]
 
     def line(cells):
         return "  ".join(cell.ljust(w) if i in (0, 3) else cell.rjust(w)
                          for i, (cell, w) in enumerate(zip(cells, widths)))
-    return "\n".join([f"{old_name} -> {new_name}", line(header)]
+    return "\n".join([plain(f"{old_name} -> {new_name}"), line(header)]
                      + [line(r) for r in rows])
 
 
@@ -123,10 +127,11 @@ def as_csv(changes):
                      "status", "total", "prev_total", "delta", "level",
                      "prev_level", "level_change"])
     for c in changes:
-        writer.writerow([c.openid, c.nickname,
+        writer.writerow([csv_cell(c.openid), csv_cell(c.nickname),
                          "" if c.rank is None else c.rank,
                          "" if c.prev_rank is None else c.prev_rank,
-                         "" if c.move is None else c.move, c.status,
+                         "" if c.move is None else c.move,
+                         csv_cell(c.status),
                          c.total, c.prev_total, c.delta, c.level or "",
                          c.prev_level or "",
                          "" if c.level_change is None else c.level_change])
