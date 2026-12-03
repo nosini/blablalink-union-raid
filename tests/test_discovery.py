@@ -18,7 +18,8 @@ from blablalink_union_raid import api as api_module
 from blablalink_union_raid import cli
 from blablalink_union_raid.cli import (choose_season, clean_token,
                                        season_id_of, season_name)
-from blablalink_union_raid.api import ApiError, Client, browser_cookies
+from blablalink_union_raid.api import (ApiError, Client, browser_cookies,
+                                       is_running)
 
 
 def cookie(name, domain=".blablalink.com"):
@@ -189,6 +190,23 @@ SEASONS = [
     {"id": 1000048, "start_ts": 40 * DAY, "end_ts": 46 * DAY,
      "caculate_ts": 49 * DAY},
 ]
+
+
+class IsRunningTest(unittest.TestCase):
+    def test_uses_other_calculation_names_and_the_end(self):
+        now = 100 * DAY
+        self.assertTrue(is_running(
+            {"start_ts": 90 * DAY, "calculate_ts": 100 * DAY}, now))
+        self.assertTrue(is_running(
+            {"start_ts": 90 * DAY, "end_ts": 95 * DAY}, 96 * DAY))
+        self.assertFalse(is_running(
+            {"start_ts": 90 * DAY, "end_ts": 95 * DAY}, 97 * DAY))
+
+    def test_needs_a_positive_start_and_a_finish(self):
+        self.assertFalse(is_running({"caculate_ts": 110 * DAY}, 100 * DAY))
+        self.assertFalse(is_running({"start_ts": 90 * DAY}, 100 * DAY))
+        self.assertFalse(is_running(
+            {"start_ts": 0, "caculate_ts": 110 * DAY}, 100 * DAY))
 
 
 class ChooseSeasonTest(unittest.TestCase):

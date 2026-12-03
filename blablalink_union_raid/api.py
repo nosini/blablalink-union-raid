@@ -84,7 +84,10 @@ def is_running(season, now):
     and reads it with GetUnionRaidData then; GetUnionRaidDataOfGuildSeason
     has no runs for it until that time.
     """
-    return _ts(season, "start_ts") <= now <= _ts(season, "caculate_ts") + DAY
+    start = _ts(season, "start_ts")
+    calc = (_ts(season, "caculate_ts") or _ts(season, "calculate_ts")
+            or _ts(season, "end_ts"))
+    return 0 < start <= now <= calc + DAY if calc else False
 
 
 def browser_cookies(spec):
