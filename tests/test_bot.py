@@ -319,6 +319,19 @@ class HistoryTest(unittest.TestCase):
     def test_name_is_matched_ignoring_case_and_spaces(self):
         self.assertIn("S46", self.plain(embeds.history(self.data, "  bOb ")))
 
+    def test_tied_members_share_the_season_sheet_rank(self):
+        def member(openid, name, damage):
+            run = {"run": 1, "damage": damage, "final_hit": False,
+                   "boss": "B", "elements": [], "boss_icon": "", "squad": []}
+            return {"openid": openid, "member": name,
+                    "days": {"1": {"total": damage, "runs": [run]}}}
+        data = {"seasons": [{"name": "S47", "ingested_at": "t", "members": [
+            member("a", "Alpha", 10**9), member("b", "Beta", 10**9),
+            member("c", "Gamma", 5 * 10**8)]}]}
+        text = self.plain(embeds.history(data, "Beta"))
+        self.assertRegex(text, r"S47\s+1\s+1/1\s+1000\s+-")
+        self.assertIn("best rank 1", text)
+
     def test_member_new_this_season_has_no_change(self):
         text = self.plain(embeds.history(self.data, "Dave"))
         self.assertNotIn("S45", text)

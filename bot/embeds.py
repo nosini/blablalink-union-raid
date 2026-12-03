@@ -203,8 +203,8 @@ def history(data, name):
         in_season = any(m["member"].strip().casefold() == wanted
                         for m in members)
         taken_part = taken_part or in_season
-        hit = next(((rank, entry) for rank, (m, entry)
-                    in enumerate(played, 1)
+        hit = next(((rank, entry) for rank, m, entry
+                    in sheet._ranked(played, full)
                     if m["member"].strip().casefold() == wanted), None)
         if in_season:
             attempts, finishers = counts(hit[1]) if hit else (0, 0)
