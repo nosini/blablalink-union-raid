@@ -55,8 +55,11 @@ class CardTest(unittest.TestCase):
         return json.loads(found.group(1))
 
     def test_page_carries_the_link_preview_tags(self):
-        page = card.page(self.table, "https://raid.example.org",
-                         {"season": "2026-10", "v": "2026-11-09 20:17:35"})
+        with mock.patch.object(card, "_layout",
+                               return_value=(800, 300, [], [])):
+            page = card.page(self.table, "https://raid.example.org",
+                             {"season": "2026-10",
+                              "v": "2026-11-09 20:17:35"})
         self.assertIn('<meta name="twitter:card"'
                       ' content="summary_large_image">', page)
         self.assertIn('<meta property="og:title"'
@@ -67,7 +70,9 @@ class CardTest(unittest.TestCase):
         self.assertEqual(page.count('<img src="/card.png?'), 1)
 
     def test_component_payload_shows_one_image(self):
-        page = card.page(season(30), "https://raid.example.org", {})
+        with mock.patch.object(card, "_layout",
+                               return_value=(800, 300, [], [])):
+            page = card.page(season(30), "https://raid.example.org", {})
         payload = self.payload(page)["component"]
         self.assertEqual(payload["type"], 17)
         self.assertEqual(payload["accent_color"], 0xF2A900)
@@ -153,7 +158,9 @@ class CardTest(unittest.TestCase):
 
     def test_the_page_escapes_every_url_it_writes(self):
         """`base` can be the request's Host header; it must stay inert."""
-        page = card.page(self.table, 'https://host"><script>', {})
+        with mock.patch.object(card, "_layout",
+                               return_value=(800, 300, [], [])):
+            page = card.page(self.table, 'https://host"><script>', {})
         self.assertIn('content="https://host&quot;&gt;&lt;script&gt;'
                       '/card.png"', page)
         self.assertIn('content="https://host&quot;&gt;&lt;script&gt;/card"',

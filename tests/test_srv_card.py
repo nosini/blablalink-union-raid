@@ -94,6 +94,7 @@ class FontTest(unittest.TestCase):
                 card._font_path(False)
         self.assertIn(path, str(raised.exception))
 
+    @unittest.skipUnless(Image, "Pillow is not installed")
     def test_the_old_unsized_default_font_is_an_error(self):
         with mock.patch.object(card, "_font_path", return_value=None), \
                 mock.patch("PIL.ImageFont.load_default",

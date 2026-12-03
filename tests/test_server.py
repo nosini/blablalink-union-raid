@@ -198,7 +198,8 @@ class ServerTest(unittest.TestCase):
     def test_the_card_page_can_be_public(self):
         """With RAID_PUBLIC_CARD Discord's crawler, too, can read it."""
         self.two_seasons()
-        with self.public():
+        with self.public(), mock.patch.object(
+                card, "_layout", return_value=(800, 300, [], [])):
             status, body, headers = self.fetch("/card")
             self.assertEqual(status, 200)
             self.assertEqual(headers["Content-Type"],
