@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 from http.server import ThreadingHTTPServer
+import contextlib
 import html
+import io
 import json
 import os
 from pathlib import Path
@@ -215,6 +217,40 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(
             self.call("GET", "/card?season=nope", "r-token")[0], 404)
 
+    def test_card_cache_headers_follow_public_mode(self):
+        self.two_seasons()
+        with mock.patch.dict(os.environ, {"RAID_PUBLIC_CARD": ""}):
+            _, _, headers = self.fetch("/card", "r-token")
+            self.assertEqual(headers["Cache-Control"], "private, no-store")
+            if Image:
+                _, _, headers = self.fetch("/card.png", "r-token")
+                self.assertEqual(headers["Cache-Control"], "private, no-store")
+        with mock.patch.dict(os.environ, {
+                "RAID_PUBLIC_CARD": "1", "RAID_PUBLIC_URL": ""}):
+            _, _, headers = self.fetch("/card")
+            self.assertEqual(headers["Cache-Control"], "public, max-age=1800")
+            self.assertEqual(headers["Vary"], "Host")
+            if Image:
+                _, _, headers = self.fetch("/card.png")
+                self.assertEqual(headers["Cache-Control"],
+                                 "public, max-age=1800")
+        with mock.patch.dict(os.environ, {
+                "RAID_PUBLIC_CARD": "1",
+                "RAID_PUBLIC_URL": "https://raid.example"}):
+            _, _, headers = self.fetch("/card")
+            self.assertNotIn("Vary", headers)
+
+    def test_public_card_errors_do_not_list_the_seasons(self):
+        self.put("S45", "season.json")
+        self.put("S46", "season2.json")
+        with self.public():
+            for path in ("/card?season=nope", "/card.png?season=nope"):
+                status, body, _ = self.fetch(path)
+                self.assertEqual(status, 404)
+                self.assertEqual(body, b"not found\n")
+                self.assertNotIn(b"S45", body)
+                self.assertNotIn(b"S46", body)
+
     def test_the_card_compares_seasons(self):
         self.two_seasons()
         page = self.call("GET", "/card?from=2026-09&to=2026-10",
@@ -316,9 +352,13 @@ class ServerTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"RAID_CARD_FONT": bad.name}):
                 card._FONTS = None
                 try:
-                    status, body, _ = self.fetch("/card.png", "r-token")
+                    errors = io.StringIO()
+                    with contextlib.redirect_stderr(errors):
+                        status, body, _ = self.fetch("/card.png", "r-token")
                     self.assertEqual(status, 500)
-                    self.assertIn(bad.name, body.decode())
+                    self.assertEqual(body, b"card rendering unavailable\n")
+                    self.assertNotIn(bad.name, body.decode())
+                    self.assertIn(bad.name, errors.getvalue())
                     status, page, _ = self.fetch("/card", "r-token")
                     self.assertEqual(status, 200)
                     page = page.decode()

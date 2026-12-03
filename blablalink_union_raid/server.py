@@ -31,6 +31,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -45,6 +46,7 @@ MAX_BODY = 20 * 1024 * 1024
 NAME = re.compile(r"[\w.\-]{1,64}")
 DATA_KEYS = ("GetUnionRaidData", "GetUnionRaidDataOfGuildSeason")
 
+PRIVATE = (("Cache-Control", "private, no-store"),)
 _PNG_CACHE = OrderedDict()
 _PNG_CACHE_LOCK = threading.Lock()
 _PNG_CACHE_SIZE = 16
@@ -264,8 +266,8 @@ def make_handler(store, lock, write_token, read_token):
             here, but kept in the links so a new push makes Discord's
             30-minute cache fetch fresh data.
             """
-            if os.environ.get("RAID_PUBLIC_CARD") != "1" \
-                    and not self.authorized(read_token):
+            public = os.environ.get("RAID_PUBLIC_CARD") == "1"
+            if not public and not self.authorized(read_token):
                 return
             params = {k: query[k] for k in ("v", "season", "day", "from", "to")
                       if k in query}
@@ -286,19 +288,25 @@ def make_handler(store, lock, write_token, read_token):
                         table = sheet.day(data, int(params["day"])) \
                             if "day" in params else sheet.season(data)
             except (HistoryError, ValueError) as exc:
-                return self.reply(404, f"{exc}\n")
+                print(exc, file=sys.stderr)
+                return self.reply(404, "not found\n")
             if path == "/card.png":
                 try:
                     image = cached_png(table)
                 except card.CardError as exc:
-                    return self.reply(500, f"{exc}\n")
+                    print(exc, file=sys.stderr)
+                    return self.reply(500, "card rendering unavailable\n")
                 return self.reply(200, image, "image/png",
-                                  headers=card.CACHED)
-            base = (os.environ.get("RAID_PUBLIC_URL")
+                                  headers=card.CACHED if public else PRIVATE)
+            configured = os.environ.get("RAID_PUBLIC_URL")
+            base = (configured
                     or f"https://{self.headers.get('Host', 'localhost')}"
                     ).rstrip("/")
+            headers = card.CACHED if public else PRIVATE
+            if public and not configured:
+                headers += (("Vary", "Host"),)
             return self.reply(200, card.page(table, base, params),
-                              "text/html", headers=card.CACHED)
+                              "text/html", headers=headers)
 
         def log_message(self, *args):
             pass
