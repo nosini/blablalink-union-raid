@@ -129,6 +129,28 @@ class Reports(unittest.TestCase):
         self.assertEqual(data[0]["member"], "Alice")
         self.assertEqual(data[0]["days"]["1"]["total"], 2_900_000_000)
 
+    def test_json_always_has_the_union_wide_rank(self):
+        bob = json.loads(report.as_json(parse(DATA), only={"o2"}))[0]
+        self.assertEqual(bob["member"], "Bob")
+        self.assertEqual(bob["rank"], 3)
+
+    def test_day_zero_is_a_day_not_the_whole_season(self):
+        text = report.table(self.members, day=0)
+        self.assertNotIn("Day 1", text)
+        self.assertNotIn("Day 2", text)
+        self.assertNotIn("Season total", text)
+
+    def test_a_single_day_has_no_comparison_fields(self):
+        previous = parse(DATA)
+        csv_text = report.summary_csv(
+            self.members, day=2, previous=previous, previous_name="old")
+        self.assertEqual(csv_text.splitlines()[0].split(",")[-1], "level")
+        data = json.loads(report.as_json(
+            self.members, day=2, previous=previous, previous_name="old"))
+        self.assertNotIn("rank", data[0])
+        self.assertNotIn("compared_with", data[0])
+        self.assertNotIn("previous", data[0])
+
 
 class Cli(unittest.TestCase):
     def run_cli(self, *argv):

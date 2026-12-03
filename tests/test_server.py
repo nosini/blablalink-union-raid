@@ -356,6 +356,20 @@ class ServerTest(unittest.TestCase):
                                  [("Transfer-Encoding", "chunked")])
         self.assertEqual(status, 411)
 
+    def test_day_zero_is_a_bad_request(self):
+        self.put("S1", "season.json")
+        for path in ("/report?day=0", "/card?day=0"):
+            self.assertEqual(
+                self.call("GET", path, "r-token")[0], 400)
+
+    def test_half_a_comparison_range_is_a_bad_request(self):
+        self.two_seasons()
+        for path in ("/compare?from=2026-09", "/compare?to=2026-10",
+                     "/card?from=2026-09", "/card?to=2026-10"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    self.call("GET", path, "r-token")[0], 400)
+
     def test_bad_json_numbers_are_refused(self):
         for value in ("NaN", "Infinity", "-Infinity"):
             body = ('{"participate_data":[{"openid":"x",'

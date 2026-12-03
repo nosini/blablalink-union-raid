@@ -10,7 +10,7 @@ import csv
 import io
 import json
 
-from .compare import compare as diff
+from .compare import compare as diff, _ranks
 from .model import days
 
 
@@ -48,7 +48,7 @@ def table(members, day=None, previous=None, previous_name="", only=None):
     """
     out = []
     shown = _shown(members, only)
-    for d in ([day] if day else days(shown)):
+    for d in ([day] if day is not None else days(shown)):
         rows = sorted(((m.nickname, _runs(m, d), m.day_total(d))
                        for m in shown if m.day_runs(d)),
                       key=lambda row: -row[2])
@@ -59,7 +59,7 @@ def table(members, day=None, previous=None, previous_name="", only=None):
                 + [""] * (width - len(runs)) + [f"{total:,}"]
                 for name, runs, total in rows]
         out.append(_grid(f"Day {d}", header, body))
-    if not day:
+    if day is None:
         out.append(_season(members, previous, previous_name, only))
     return "\n\n".join(out)
 
@@ -109,7 +109,7 @@ def runs_csv(members, day=None, previous=None, previous_name="", only=None):
                      "boss_icon", "monster_model_id", "squad"])
     for m in _shown(members, only):
         for r in m.runs:
-            if day and r.day != day:
+            if day is not None and r.day != day:
                 continue
             writer.writerow([m.openid, m.nickname, r.day, r.number,
                              r.boss_name, r.difficulty, r.level, r.damage,
@@ -130,17 +130,17 @@ def summary_csv(members, day=None, previous=None, previous_name="", only=None):
                     + [f"run{i}" for i in range(1, width + 1)]
                     + ["day_total", "member_total", "level"]
                     + (["rank", "prev_rank", "move", "prev_total"]
-                       if previous is not None else []))
+                       if previous is not None and day is None else []))
     for m in _shown(members, only):
         c = changes.get(m.openid)
         for d in days([m]):
-            if day and d != day:
+            if day is not None and d != day:
                 continue
             runs = _runs(m, d)
             row = ([m.openid, m.nickname, d] + runs
                    + [""] * (width - len(runs))
                    + [m.day_total(d), m.total, m.level])
-            if previous is not None:
+            if previous is not None and day is None:
                 row += [c.rank, "" if c.prev_rank is None else c.prev_rank,
                         "" if c.move is None else c.move, c.prev_total]
             writer.writerow(row)
@@ -149,6 +149,7 @@ def summary_csv(members, day=None, previous=None, previous_name="", only=None):
 
 def as_json(members, day=None, previous=None, previous_name="", only=None):
     changes = _changes(members, previous)
+    ranks = _ranks(members)
     result = []
     for m in _shown(members, only):
         entry = {
@@ -164,14 +165,16 @@ def as_json(members, day=None, previous=None, previous_name="", only=None):
                                         "squad": r.squad}
                                        for r in m.day_runs(d)],
                               "total": m.day_total(d)}
-                     for d in days([m]) if not day or d == day},
+                     for d in days([m])
+                     if day is None or d == day},
         }
-        if previous is not None:
-            c = changes[m.openid]
-            entry["compared_with"] = previous_name
-            entry["rank"] = c.rank
-            entry["previous"] = {"rank": c.prev_rank, "total": c.prev_total,
-                                 "move": c.move, "status": c.status,
-                                 "delta": c.delta}
+        if day is None:
+            entry["rank"] = ranks[m.openid][0]
+            if previous is not None:
+                c = changes[m.openid]
+                entry["compared_with"] = previous_name
+                entry["previous"] = {
+                    "rank": c.prev_rank, "total": c.prev_total,
+                    "move": c.move, "status": c.status, "delta": c.delta}
         result.append(entry)
     return json.dumps(result, indent=2, ensure_ascii=False)

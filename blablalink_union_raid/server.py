@@ -178,6 +178,18 @@ def make_handler(store, lock, write_token, read_token):
                 return self.reply(404, "not found\n")
             if not self.authorized(read_token):
                 return
+            if url.path == "/compare" and bool(query.get("from")) \
+                    != bool(query.get("to")):
+                return self.reply(
+                    400, "give both from and to, or neither\n")
+            if url.path == "/report" and "day" in query:
+                try:
+                    day = int(query["day"])
+                except ValueError:
+                    pass
+                else:
+                    if day < 1:
+                        return self.reply(400, "day must be at least 1\n")
             as_json = query.get("format") == "json" or url.path == "/history"
             try:
                 with lock:
@@ -230,7 +242,7 @@ def make_handler(store, lock, write_token, read_token):
             wanted = (query.get("member") or "").casefold()
             only = {m.openid for m in members
                     if wanted in m.nickname.casefold()} if wanted else None
-            day = int(query["day"]) if query.get("day") else None
+            day = int(query["day"]) if "day" in query else None
             when = next(w for n, w, _, _ in store.seasons() if n == name)
             return json.dumps({
                 "season": name, "ingested_at": when,
@@ -257,7 +269,7 @@ def make_handler(store, lock, write_token, read_token):
                     wanted = query["member"].casefold()
                     only = {m.openid for m in members
                             if wanted in m.nickname.casefold()}
-                day = int(query["day"]) if query.get("day") else None
+                day = int(query["day"]) if "day" in query else None
                 return report.table(
                     members, day, previous,
                     names[before] if previous else "", only).rstrip("\n")
@@ -284,6 +296,17 @@ def make_handler(store, lock, write_token, read_token):
             public = os.environ.get("RAID_PUBLIC_CARD") == "1"
             if not public and not self.authorized(read_token):
                 return
+            if bool(query.get("from")) != bool(query.get("to")):
+                return self.reply(
+                    400, "give both from and to, or neither\n")
+            if "day" in query:
+                try:
+                    day = int(query["day"])
+                except ValueError:
+                    pass
+                else:
+                    if day < 1:
+                        return self.reply(400, "day must be at least 1\n")
             params = {k: query[k] for k in ("v", "season", "day", "from", "to")
                       if k in query}
             if len(params.get("v", "")) > 32:
