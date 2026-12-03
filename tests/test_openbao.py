@@ -131,7 +131,10 @@ class ReadSecretTest(unittest.TestCase):
 
 class BuildOpenerTest(unittest.TestCase):
     def test_the_opener_has_no_proxies_and_no_redirects(self):
-        opener = openbao.build_opener()
+        env = {"http_proxy": "http://127.0.0.1:9",
+               "https_proxy": "http://127.0.0.1:9", "no_proxy": ""}
+        with mock.patch.dict(os.environ, env, clear=True):
+            opener = openbao.build_opener()
         self.assertTrue(any(isinstance(handler, openbao.NoRedirect)
                             for handler in opener.handlers))
         self.assertFalse(any(isinstance(handler, urllib.request.ProxyHandler)

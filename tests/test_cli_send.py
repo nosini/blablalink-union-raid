@@ -10,13 +10,13 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+import urllib.request
 
-from blablalink_union_raid import cli
+from blablalink_union_raid import cli, openbao
 
 
 class Recorder(BaseHTTPRequestHandler):
     requests = []
-    redirect = False
     body = b"ok\n"
 
     def do_GET(self):
@@ -33,11 +33,6 @@ class Recorder(BaseHTTPRequestHandler):
         self.rfile.read(length)
         type(self).requests.append((self.command, self.path,
                                     self.headers.get("Authorization")))
-        if type(self).redirect:
-            self.send_response(302)
-            self.send_header("Location", "/redirected")
-            self.end_headers()
-            return
         body = type(self).body
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -63,7 +58,6 @@ class ProxyRecorder(BaseHTTPRequestHandler):
 class SendTest(unittest.TestCase):
     def setUp(self):
         Recorder.requests = []
-        Recorder.redirect = False
         Recorder.body = b"ok\n"
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Recorder)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -128,12 +122,28 @@ class SendTest(unittest.TestCase):
         Recorder.body = b"\xff\xfe"
         cli.send(self.base, "DELETE", "S1", "token")
 
-    def test_a_redirect_is_not_followed(self):
-        Recorder.redirect = True
-        with self.assertRaises(SystemExit) as raised:
-            cli.send(self.base, "PUT", "S1", "token", b"{}")
-        self.assertIn("302", str(raised.exception))
-        self.assertEqual([r[1] for r in Recorder.requests], ["/seasons/S1"])
+    def test_the_opener_disables_redirects_and_proxies(self):
+        real = urllib.request.build_opener
+        handlers, openers = [], []
+
+        def capture(*args):
+            handlers.extend(args)
+            opener = real(*args)
+            openers.append(opener)
+            return opener
+
+        proxy = "http://127.0.0.1:9"
+        with mock.patch.object(cli.urllib.request, "build_opener",
+                               side_effect=capture), \
+                mock.patch.dict(os.environ, {
+                    "http_proxy": proxy, "https_proxy": proxy,
+                    "no_proxy": ""}, clear=True):
+            cli.send(self.base, "DELETE", "S1", "token")
+        self.assertTrue(any(isinstance(handler, openbao.NoRedirect)
+                            for handler in handlers))
+        self.assertFalse(any(
+            isinstance(handler, urllib.request.ProxyHandler)
+            for handler in openers[0].handlers))
 
 
 class FetchOutputTest(unittest.TestCase):

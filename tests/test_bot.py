@@ -574,17 +574,21 @@ class BotTest(unittest.TestCase):
         self.assertFalse(allowed.everyone or allowed.users or allowed.roles
                          or allowed.replied_user)
 
-    def test_an_error_message_does_not_embed_mentions(self):
+    def test_an_error_message_disables_mentions_and_links(self):
+        allowed = bot.bot.allowed_mentions
+        self.assertFalse(allowed.everyone or allowed.users or allowed.roles
+                         or allowed.replied_user)
         interaction = mock.Mock(
             response=mock.Mock(defer=mock.AsyncMock()),
             followup=mock.Mock(send=mock.AsyncMock()))
-        with mock.patch.object(
-                bot, "fetch",
-                mock.AsyncMock(side_effect=embeds.Empty(
-                    "no season named '@everyone'"))):
+        with mock.patch.object(bot.bot, "http_session", FakeSession(
+                status=404,
+                body=b"[Click](https://evil.invalid) @everyone")):
             asyncio.run(bot.show(interaction, embeds.season, "/report"))
         args, kwargs = interaction.followup.send.await_args
         self.assertIn("@everyone", args[0])
+        self.assertNotIn("[Click](", args[0])
+        self.assertIn("\\[Click\\]\\(https://evil.invalid\\)", args[0])
         self.assertTrue(kwargs["suppress_embeds"])
 
     def test_a_4xx_message_is_cleaned_and_cut(self):
