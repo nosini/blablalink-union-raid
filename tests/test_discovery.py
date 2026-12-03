@@ -2,6 +2,7 @@
 
 from http.cookiejar import Cookie
 import contextlib
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import os
@@ -47,6 +48,14 @@ class CookieFileTest(unittest.TestCase):
             client = Client(cookies_path=path)
         self.assertEqual(sorted(c.domain for c in client.jar),
                          [".blablalink.com", "api.blablalink.com"])
+
+    def test_a_non_utf8_cookie_file_is_a_clean_error(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, "cookies.txt")
+            with open(path, "wb") as stream:
+                stream.write(b"# Netscape HTTP Cookie File\n\xff\xfe\n")
+            with self.assertRaises(ApiError):
+                Client(cookies_path=path)
 
     def test_a_malformed_file_does_not_echo_its_line(self):
         with tempfile.TemporaryDirectory() as home:
@@ -143,6 +152,29 @@ class DiscoveryTest(unittest.TestCase):
             client.opener.open.return_value = io.BytesIO(body)
             with self.assertRaises(ApiError):
                 client.call("GetMyGuildInfo", {})
+
+    def test_non_dict_data_is_a_clean_error(self):
+        for data in ([], "x", 3):
+            client = Client.__new__(Client)
+            client.call = mock.Mock(return_value={"code": 0, "data": data})
+            with self.assertRaises(ApiError):
+                client.my_union()
+
+    def test_a_non_numeric_area_is_a_clean_error(self):
+        client = Client.__new__(Client)
+        client.call = mock.Mock(return_value={"code": 0, "data": {"card": {
+            "guild_id": 42, "nikke_area_id": "abc"}}})
+        with self.assertRaises(ApiError):
+            client.current_season()
+
+
+class SeasonListTest(unittest.TestCase):
+    def test_a_dropped_season_list_is_a_clean_error(self):
+        with mock.patch.object(
+                api_module.urllib.request, "urlopen",
+                side_effect=http.client.BadStatusLine("closed")):
+            with self.assertRaises(ApiError):
+                api_module.season_list()
 
 
 class BrowserCookiesTest(unittest.TestCase):

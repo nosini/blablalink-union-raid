@@ -2,6 +2,7 @@
 
 """The CLI's send(): where it refuses to send the write token."""
 
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 import stat
@@ -113,6 +114,15 @@ class SendTest(unittest.TestCase):
             proxy.server_close()
         self.assertEqual(ProxyRecorder.requests, [])
         self.assertEqual(Recorder.requests[0][1], "/seasons/S1")
+
+    def test_a_dropped_connection_is_a_clean_error(self):
+        opener = mock.Mock()
+        opener.open.side_effect = http.client.RemoteDisconnected("closed")
+        with mock.patch.object(cli.urllib.request, "build_opener",
+                               return_value=opener):
+            with self.assertRaises(SystemExit) as raised:
+                cli.send(self.base, "DELETE", "S1", "token")
+        self.assertIn("can't reach", str(raised.exception))
 
     def test_a_non_utf8_answer_does_not_crash(self):
         Recorder.body = b"\xff\xfe"

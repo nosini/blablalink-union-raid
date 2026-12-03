@@ -3,6 +3,7 @@
 """Command line interface."""
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -195,8 +196,9 @@ def send(url, method, name, token, data=None, force=False):
     except urllib.error.HTTPError as exc:
         raise SystemExit(f"error: server said {exc.code}: "
                          f"{exc.read().decode(errors='replace').strip()}")
-    except urllib.error.URLError as exc:
-        raise SystemExit(f"error: can't reach {url}: {exc.reason}")
+    except (urllib.error.URLError, http.client.HTTPException) as exc:
+        reason = getattr(exc, "reason", None) or type(exc).__name__
+        raise SystemExit(f"error: can't reach {url}: {reason}")
 
 
 def cmd_push(args):

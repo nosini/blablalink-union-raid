@@ -59,7 +59,7 @@ def season_list(timeout=30):
     try:
         with urllib.request.urlopen(SEASON_LIST, timeout=timeout) as response:
             seasons = json.load(response)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise ApiError(f"can't read the season list: {exc}") from None
     if not isinstance(seasons, list):
         raise ApiError("can't read the season list: it isn't a list")
@@ -125,6 +125,14 @@ def browser_cookies(spec):
     return jar
 
 
+def area_number(area_id):
+    try:
+        return int(area_id)
+    except (TypeError, ValueError):
+        raise ApiError(f"couldn't read your union's area {area_id!r}; "
+                       "give --area-id") from None
+
+
 class Client:
     def __init__(self, cookies_path=None, timeout=30, browser=None):
         if bool(cookies_path) == bool(browser):
@@ -135,7 +143,7 @@ class Client:
             jar = MozillaCookieJar(cookies_path)
             try:
                 jar.load(ignore_discard=True, ignore_expires=True)
-            except LoadError:
+            except (LoadError, UnicodeDecodeError):
                 raise ApiError(f"cannot read cookies file {cookies_path!r}: "
                                "invalid Netscape format") from None
             self.jar = _filtered(jar)
@@ -174,7 +182,8 @@ class Client:
         The openid is only taken from there if the card carries one.
         """
         body = self.call("GetMyGuildInfo", {})
-        card = (body.get("data") or {}).get("card")
+        data = body.get("data")
+        card = data.get("card") if isinstance(data, dict) else None
         if not isinstance(card, dict) or not card.get("guild_id"):
             raise ApiError(
                 f"couldn't find your union (API code {body.get('code')}: "
@@ -193,7 +202,7 @@ class Client:
             openid = openid or found_openid
         if area_id is None:
             raise ApiError("couldn't find your union's area; give --area-id")
-        params = {"guild_id": guild_id, "nikke_area_id": int(area_id)}
+        params = {"guild_id": guild_id, "nikke_area_id": area_number(area_id)}
         if openid:
             params["intl_open_id"] = short_openid(openid)
         return {
@@ -208,7 +217,7 @@ class Client:
             area_id = area_id or found_area
         if area_id is None:
             raise ApiError("couldn't find your union's area; give --area-id")
-        params = {"area_id": int(area_id), "guild_id": guild_id,
+        params = {"area_id": area_number(area_id), "guild_id": guild_id,
                   "season_id": str(season_id)}
         return {
             "GetUnionRaidDataOfGuildSeason":
