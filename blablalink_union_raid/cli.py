@@ -416,7 +416,7 @@ def build_parser():
 
     comp = sub.add_parser(
         "compare", parents=[db],
-        help="rank changes between two seasons (default: the last two added)")
+        help="rank changes between two seasons (default: the last two by name)")
     comp.add_argument("--from", dest="old", help="the older season")
     comp.add_argument("--to", dest="new", help="the newer season")
     comp.add_argument("--format", choices=["table", "csv", "json"],

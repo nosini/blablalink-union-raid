@@ -2,6 +2,7 @@
 
 """The CLI's report input checks."""
 
+import argparse
 import contextlib
 import io
 import json
@@ -21,6 +22,15 @@ class ReportTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             cli.main(list(args))
         return out.getvalue()
+
+    def test_compare_help_names_the_default_by_name(self):
+        parser = cli.build_parser()
+        sub = next(action for action in parser._actions
+                   if isinstance(action, argparse._SubParsersAction))
+        help_text = next(choice.help for choice in sub._choices_actions
+                         if choice.dest == "compare")
+        self.assertIn("the last two by name", help_text)
+        self.assertNotIn("last two added", help_text)
 
     def test_a_day_below_one_is_an_error(self):
         for day in ("0", "-1"):
