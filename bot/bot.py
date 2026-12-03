@@ -21,7 +21,7 @@ Member views stay coloured text in every style.
 import asyncio
 import io
 import os
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import aiohttp
 import discord
@@ -36,7 +36,7 @@ GENERIC = "the raid server is not available"
 
 def settings():
     """(RAID_STYLE, RAID_PUBLIC_URL), with blank values treated as unset."""
-    style = (os.environ.get("RAID_STYLE") or "ansi").strip().lower()
+    style = (os.environ.get("RAID_STYLE") or "").strip().lower() or "ansi"
     public = (os.environ.get("RAID_PUBLIC_URL") or "").strip().rstrip("/")
     return style, public
 
@@ -52,18 +52,37 @@ def required(name):
     return value
 
 
+def check_address(name, value):
+    """A bare http(s) server address without credentials or extra parts."""
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value) \
+            or "?" in value or "#" in value:
+        raise SystemExit(f"{name} must be an http:// or https:// address "
+                         "without spaces, a query or a fragment")
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        raise SystemExit(f"{name} is not a valid address") from None
+    if (parts.scheme not in ("http", "https") or not parts.hostname
+            or parts.username is not None or parts.password is not None):
+        raise SystemExit(f"{name} must be an http:// or https:// address "
+                         "without credentials")
+    try:
+        parts.port
+    except ValueError:
+        raise SystemExit(f"{name} has an invalid port") from None
+
+
 def check_settings():
     for name in ("DISCORD_TOKEN", "RAID_READ_TOKEN", "RAID_URL"):
         required(name)
+    check_address("RAID_URL", required("RAID_URL"))
     if STYLE not in ("ansi", "image", "card", "both"):
         raise SystemExit(f"RAID_STYLE must be ansi, image, card or both, "
                          f"not {STYLE!r}")
-    if STYLE == "card":
-        if not PUBLIC:
-            raise SystemExit("RAID_STYLE=card needs RAID_PUBLIC_URL")
-        if not PUBLIC.startswith(("http://", "https://")):
-            raise SystemExit("RAID_PUBLIC_URL must start with http:// or "
-                             "https://")
+    if PUBLIC:
+        check_address("RAID_PUBLIC_URL", PUBLIC)
+    if STYLE == "card" and not PUBLIC:
+        raise SystemExit("RAID_STYLE=card needs RAID_PUBLIC_URL")
 
 
 class Bot(discord.Client):
@@ -103,7 +122,8 @@ async def fetch(path, timeout=None, **params):
                 return await response.json()
             if 400 <= response.status < 500:
                 text = (await response.text()).strip()
-                message = embeds.embed_text(text, 300) if text else \
+                message = embeds.embed_text(text, 300) if text else ""
+                message = message or \
                     f"the raid server returned HTTP {response.status}"
             else:
                 message = GENERIC
@@ -156,8 +176,11 @@ async def sheet_image(query):
             if response.status != 200 \
                     or response.content_type != "image/png":
                 return None
-            body = await response.read()
-            if len(body) > 8 * 1024 * 1024:
+            limit = 8 * 1024 * 1024
+            if response.content_length and response.content_length > limit:
+                return None
+            body = await response.content.read(limit + 1)
+            if len(body) > limit:
                 return None
             return discord.File(io.BytesIO(body), "sheet.png")
     except (aiohttp.ClientError, asyncio.TimeoutError):

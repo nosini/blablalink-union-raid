@@ -386,6 +386,9 @@ class FakeResponse:
         self.content_type = content_type
         self.text_body = text if text is not None else \
             body.decode("utf-8", errors="replace")
+        self.content_length = len(body)
+        self.content = self
+        self.read_sizes = []
 
     async def __aenter__(self):
         return self
@@ -393,8 +396,9 @@ class FakeResponse:
     async def __aexit__(self, *exc):
         return False
 
-    async def read(self):
-        return self.body
+    async def read(self, size=-1):
+        self.read_sizes.append(size)
+        return self.body if size < 0 else self.body[:size]
 
     async def text(self):
         return self.text_body
@@ -414,13 +418,16 @@ class FakeSession:
         self.error = error
         self.queries = []
         self.options = []
+        self.responses = []
 
     def get(self, path, params=None, **options):
         self.queries.append(params)
         self.options.append(options)
         if self.error:
             raise self.error
-        return FakeResponse(self.status, self.body, self.content_type)
+        response = FakeResponse(self.status, self.body, self.content_type)
+        self.responses.append(response)
+        return response
 
 
 class Unreachable:
@@ -549,6 +556,13 @@ class BotTest(unittest.TestCase):
         self.assertTrue(sent["embeds"])
         self.assertNotIn("file", sent)
 
+    def test_the_image_read_is_capped(self):
+        session = FakeSession()
+        self.show(raiders(32), style="image", table=sheet.season,
+                  card=lambda d: {"season": d["season"]}, session=session)
+        self.assertEqual(session.responses[0].read_sizes,
+                         [8 * 1024 * 1024 + 1])
+
     def fetch_error(self, session):
         with mock.patch.object(bot.bot, "http_session", session):
             with self.assertRaises(embeds.Empty) as raised:
@@ -597,6 +611,11 @@ class BotTest(unittest.TestCase):
     def test_an_empty_error_body_names_the_status(self):
         message = self.fetch_error(FakeSession(status=404, body=b""))
         self.assertEqual(message, "the raid server returned HTTP 404")
+
+    def test_a_control_only_error_body_names_the_status(self):
+        message = self.fetch_error(FakeSession(
+            status=400, body="\x1b\u202e\x00".encode()))
+        self.assertEqual(message, "the raid server returned HTTP 400")
 
     def test_a_timeout_and_bad_json_are_generic(self):
         self.assertEqual(self.fetch_error(
@@ -685,6 +704,26 @@ class SettingsTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {
                 "RAID_PUBLIC_URL": "  https://raid.example/  "}, clear=True):
             self.assertEqual(bot.settings(), ("ansi", "https://raid.example"))
+
+    def test_a_blank_style_is_the_default(self):
+        with mock.patch.dict(os.environ, {"RAID_STYLE": "   "}, clear=True):
+            self.assertEqual(bot.settings()[0], "ansi")
+
+    def test_bad_public_addresses_are_refused(self):
+        for public in ("https://", "https://raid.example?x=1",
+                       "https://raid.example#frag",
+                       "https://user:pass@raid.example",
+                       "https://raid.example/a b",
+                       "https://raid.example\n"):
+            with self.assertRaises(SystemExit):
+                self.check(style="card", public=public)
+
+    def test_the_raid_address_is_checked_too(self):
+        for url in ("raid.example", "ftp://raid.example", "https://",
+                    "https://user:pass@raid.example",
+                    "https://raid.example?x=1", "https://[bad"):
+            with self.assertRaises(SystemExit):
+                self.check(dict(self.ENV, RAID_URL=url))
 
     def test_card_style_needs_an_absolute_public_address(self):
         for public in ("", "raid.example.org", "ftp://raid.example"):
