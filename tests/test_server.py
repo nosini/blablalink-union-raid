@@ -129,8 +129,17 @@ class ServerTest(unittest.TestCase):
         alice = {m["member"]: m for m in seasons[0]["members"]}["Alice"]
         self.assertEqual(alice["days"]["1"]["total"], 2_900_000_000)
         self.assertNotIn("squad", text)
+        self.assertIs(json.loads(text)["remarks"], False)
         self.assertEqual(self.call("GET", "/history", "w-token")[0], 401)
         self.assertEqual(self.call("GET", "/history", None)[0], 401)
+
+    def test_raid_remarks_turns_the_remarks_on(self):
+        self.put("S46", "season2.json")
+        for value, on in (("", False), ("0", False), ("1", True)):
+            with mock.patch.dict(os.environ, {"RAID_REMARKS": value}):
+                for path in ("/report?format=json", "/history"):
+                    text = self.call("GET", path, "r-token")[1]
+                    self.assertIs(json.loads(text)["remarks"], on, path)
 
     def test_empty_data_is_never_stored(self):
         empty = json.dumps({"GetUnionRaidData": {

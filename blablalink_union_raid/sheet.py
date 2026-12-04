@@ -80,16 +80,17 @@ def remarks(entry):
     return found or ["Naisu Gemmu"]
 
 
-def remark(entry, number):
-    """(text, colour) of the Remark column for a day entry."""
+def remark(entry, number, judged):
+    """(text, colour) of the Remark column for a day entry; `judged` adds
+    the leader's remarks on day 2 (the server's RAID_REMARKS)."""
     _, finishers = counts(entry)
-    found = remarks(entry) if number == HARD_DAY else []
-    if finishers:
-        found.append(f"Finisher x{finishers}")
-    if number != HARD_DAY:
+    found = remarks(entry) if judged and number == HARD_DAY else []
+    if not found:
         colour = "blue" if finishers else None
     else:
-        colour = "green" if found[0] == "Naisu Gemmu" else "red"
+        colour = "green" if found == ["Naisu Gemmu"] else "red"
+    if finishers:
+        found.append(f"Finisher x{finishers}")
     return ", ".join(found), colour
 
 
@@ -154,7 +155,7 @@ def _day_sheet(data, number, before, note):
     rows = []
     for rank, m, entry in _ranked(played, full):
         attempts, _ = counts(entry)
-        text, tint = remark(entry, number)
+        text, tint = remark(entry, number, data.get("remarks", False))
         if not before:
             sign, colour = "-", "grey"
         elif m["openid"] not in before:

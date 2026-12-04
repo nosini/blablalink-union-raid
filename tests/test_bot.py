@@ -391,6 +391,9 @@ class HistoryTest(unittest.TestCase):
 
     def test_day_2_shows_the_leader_s_remark(self):
         # S46 day 2: Bob made one run, so did not finish his attempts
+        self.assertNotIn("Did not finish",
+                         self.plain(embeds.history(self.data, "Bob")))
+        self.data["remarks"] = True
         self.assertRegex(self.plain(embeds.history(self.data, "Bob")),
                          r"S46\s+1\s+1/1\s+2500\s+-\s+Did not finish attempt")
 

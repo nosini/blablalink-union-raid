@@ -174,8 +174,8 @@ PC: push --PUT, write token--> Traefik --> api (SQLite) <--GET, read token-- bot
 - `deploy/compose.yaml` runs both behind Traefik (`raid.${DOMAIN}.${TLD}`).
   Supply `DOMAIN`, `TLD`, `RAID_WRITE_TOKEN`, `RAID_READ_TOKEN` and
   `DISCORD_TOKEN` as environment inputs; generate the tokens with
-  `openssl rand -base64 32`. Optionally `RAID_STYLE`, `RAID_PUBLIC_URL`
-  and `RAID_PUBLIC_CARD` (see below).
+  `openssl rand -base64 32`. Optionally `RAID_STYLE`, `RAID_PUBLIC_URL`,
+  `RAID_PUBLIC_CARD` and `RAID_REMARKS` (see below).
 
 Create the bot at <https://discord.com/developers/applications> (Bot tab
 gives `DISCORD_TOKEN`; no privileged intents needed). Invite it with an
@@ -197,9 +197,10 @@ overrides that).
 
 ### Remarks
 
-On day 2 (hard mode, the last day of a season) the Remark column of
-`/raid season`, `/raid day 2` and `/raid me` gives each member one or more
-remarks:
+Remarks are off by default. With `RAID_REMARKS=1` set on the server (the
+`api` service), the Remark column of `/raid season`, `/raid day 2` and
+`/raid me` gives each member one or more remarks on day 2 (hard mode, the
+last day of a season), in the text tables and the card images alike:
 
 - **Blundered**: one run did less than half of the member's best run
   that day, as happens when a run is quit by mistake. A run that finished

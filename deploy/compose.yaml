@@ -30,6 +30,7 @@ services:
       RAID_PUBLIC_URL: ${RAID_PUBLIC_URL}
       RAID_PUBLIC_CARD: ${RAID_PUBLIC_CARD}
       RAID_CARD_FONT: ${RAID_CARD_FONT}
+      RAID_REMARKS: ${RAID_REMARKS}
     volumes:
       - "raid.data:/data"
 

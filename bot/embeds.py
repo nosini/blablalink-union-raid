@@ -219,8 +219,8 @@ def history(data, name):
                 "season": season["name"], "full": full,
                 "rank": hit[0] if hit else None, "attempts": attempts,
                 "damage": hit[1]["total"] if hit else 0,
-                "remark": remark(hit[1], number) if hit else ("No runs",
-                                                             "red"),
+                "remark": remark(hit[1], number, data.get("remarks", False))
+                if hit else ("No runs", "red"),
                 "before": before})
         before = hit[0] if hit else None
     if not taken_part:

@@ -23,7 +23,8 @@ def member(openid, name, days):
 
 def season(*members):
     return {"season": "S1", "ingested_at": "t", "compared_with": None,
-            "members": list(members), "previous_members": []}
+            "remarks": True, "members": list(members),
+            "previous_members": []}
 
 
 def remarks(data):
@@ -81,6 +82,15 @@ class RemarkTest(unittest.TestCase):
             member("b", "Killer", {1: [(B, True)]})))
         self.assertEqual(got["Early"], ("", None))
         self.assertEqual(got["Killer"], ("Finisher x1", "blue"))
+
+    def test_remarks_are_off_unless_the_server_turns_them_on(self):
+        for setting in ({}, {"remarks": False}):
+            data = season(member("a", "Killer", {
+                2: [(10 * B, False), (B, True)]}))
+            del data["remarks"]
+            data.update(setting)
+            self.assertEqual(remarks(data)["Killer"],
+                             ("Finisher x1", "blue"))
 
     def test_the_day_2_sheet_has_remarks_too(self):
         data = season(member("a", "Steady", {

@@ -273,7 +273,7 @@ def make_handler(store, lock, write_token, read_token):
 
         def read_json(self, path, query):
             if path == "/history":
-                return json.dumps({"seasons": [
+                return json.dumps({"remarks": remarks_on(), "seasons": [
                     {"name": n, "ingested_at": w, "members": brief(
                         store.load(n))} for n, w, _, _ in store.seasons()]})
             if path == "/seasons":
@@ -295,6 +295,7 @@ def make_handler(store, lock, write_token, read_token):
             return json.dumps({
                 "season": name, "ingested_at": when,
                 "compared_with": before if previous else None,
+                "remarks": remarks_on(),
                 "members": json.loads(report.as_json(
                     members, day, previous, before, only)),
                 "previous_members": brief(previous or [])})
@@ -427,6 +428,11 @@ class Server(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+
+def remarks_on():
+    """RAID_REMARKS=1 adds the union leader's remarks to the day 2 sheet."""
+    return os.environ.get("RAID_REMARKS") == "1"
 
 
 def _token(name):
