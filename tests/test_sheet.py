@@ -92,6 +92,21 @@ class RemarkTest(unittest.TestCase):
             self.assertEqual(remarks(data)["Killer"],
                              ("Finisher x1", "blue"))
 
+    def test_the_leader_s_own_remark_takes_the_place_of_the_others(self):
+        quitter = member("a", "Quitter", {
+            2: [(16 * B, False), (7 * B, True), (1 * B, False)]})
+        quitter["remark"] = "Disconnected"
+        for judged in (True, False):
+            data = season(quitter)
+            data["remarks"] = judged
+            self.assertEqual(remarks(data)["Quitter"],
+                             ("Disconnected, Finisher x1", "yellow"))
+
+    def test_the_leader_s_own_remark_is_for_day_2_only(self):
+        early = member("a", "Early", {1: [(B, False)] * 3})
+        early["remark"] = "Disconnected"
+        self.assertEqual(remarks(season(early))["Early"], ("", None))
+
     def test_the_day_2_sheet_has_remarks_too(self):
         data = season(member("a", "Steady", {
             1: [(B, False)] * 3, 2: [(B, False)] * 3}))

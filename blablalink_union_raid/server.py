@@ -10,6 +10,12 @@ exposure are the reverse proxy's job; this listens on plain HTTP.
                              has no runs, or less than half of the stored
                              runs, unless ?force=1
     DELETE /seasons/<name>   remove a season (write token)
+    PUT /seasons/<name>/remarks/<member>
+                             body: {"text": "..."}; the union leader's own
+                             remark for a member (name or openid), shown in
+                             place of the worked-out one on day 2
+    DELETE /seasons/<name>/remarks/<member>
+                             back to the worked-out remark (write token)
     GET /seasons             one line per stored season
     GET /report?season=&day=&member=
     GET /compare?from=&to=
@@ -41,9 +47,13 @@ from . import report
 from . import sheet
 from .history import HistoryError, Store
 from .model import DataError, days, parse
+from .text import plain
 
 MAX_BODY = 20 * 1024 * 1024
 NAME = re.compile(r"[\w.\-]{1,64}")
+REMARK_CHARS = 64
+MAX_REMARK_BODY = 4096
+REMARK_PATH = re.compile(r"/seasons/([^/]+)/remarks/([^/]+)")
 DATA_KEYS = ("GetUnionRaidData", "GetUnionRaidDataOfGuildSeason")
 
 PRIVATE = (("Cache-Control", "private, no-store"),)
@@ -79,13 +89,56 @@ def raid_data(data):
     return data
 
 
-def brief(members):
-    """Each member's damage per day and run, without squads and the like."""
+def brief(members, remarks=None):
+    """Each member's damage per day and run, without squads and the like,
+    and the leader's own remark where there is one."""
+    remarks = remarks or {}
     return [{"openid": m.openid, "member": m.nickname, "days": {
         str(d): {"total": m.day_total(d), "runs": [
             {"run": r.number, "damage": r.damage, "final_hit": r.final_hit}
             for r in m.day_runs(d)]}
-        for d in days([m])}} for m in members]
+        for d in days([m])},
+        **({"remark": remarks[m.openid]} if m.openid in remarks else {})}
+        for m in members]
+
+
+class MemberError(LookupError):
+    """No member, or more than one, matches; the message says which."""
+
+
+def find_member(members, who):
+    """The member whose openid or nickname is `who` (ignoring case), or
+    failing that the only one whose nickname contains it."""
+    wanted = who.strip().casefold()
+    if not wanted:
+        raise MemberError("no member given")
+    for test in (lambda m: wanted in (m.openid.casefold(),
+                                      m.nickname.strip().casefold()),
+                 lambda m: wanted in m.nickname.casefold()):
+        found = [m for m in members if test(m)]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise MemberError(
+                f"{len(found)} members match {plain(who)!r}: " + ", ".join(
+                    f"{plain(m.nickname)} ({m.openid})" for m in found)
+                + "; give the openid")
+    raise MemberError(f"no member matches {plain(who)!r}")
+
+
+def remark_text(body):
+    """The remark from a PUT body, as one short line of printable text."""
+    data = json.loads(body, parse_constant=_no_constants)
+    text = data.get("text") if isinstance(data, dict) else None
+    if not isinstance(text, str):
+        raise ValueError('expected {"text": "..."}')
+    text = " ".join(plain(text).split())
+    if not text:
+        raise ValueError("the remark is empty")
+    if len(text) > REMARK_CHARS:
+        raise ValueError(f"the remark is longer than {REMARK_CHARS} "
+                         "characters")
+    return text
 
 
 def make_handler(store, lock, write_token, read_token):
@@ -163,7 +216,48 @@ def make_handler(store, lock, write_token, read_token):
             self.reply(401, "unauthorized\n")
             return False
 
+        def remark(self, match):
+            """PUT or DELETE the leader's own remark for one member."""
+            if not self.authorized(write_token):
+                return
+            name, who = unquote(match.group(1)), unquote(match.group(2))
+            text = None
+            if self.command == "PUT":
+                if self.headers.get("Transfer-Encoding"):
+                    return self.reply(411, "length required\n")
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    return self.reply(400, "bad Content-Length\n")
+                if not 0 < length <= MAX_REMARK_BODY:
+                    return self.reply(413, "body missing or too large\n")
+                try:
+                    text = remark_text(self.rfile.read(length))
+                except (ValueError, RecursionError) as exc:
+                    return self.reply(400, f"bad remark: {exc}\n")
+            try:
+                with lock:
+                    member = find_member(store.load(name), who)
+                    changed = store.set_remark(name, member.openid, text)
+            except HistoryError as exc:
+                return self.reply(404, f"{exc}\n")
+            except MemberError as exc:
+                return self.reply(404 if str(exc).startswith("no ") else 409,
+                                  f"{exc}\n")
+            nickname = plain(member.nickname)
+            if text:
+                return self.reply(200, f"{name}: {nickname} ({member.openid})"
+                                  f" now has the remark {text!r}\n")
+            if not changed:
+                return self.reply(404, f"{name}: {nickname} has no remark "
+                                  "of the leader's own\n")
+            self.reply(200, f"{name}: {nickname} has the worked-out remark "
+                       "again\n")
+
         def do_PUT(self):
+            remark = REMARK_PATH.fullmatch(urlsplit(self.path).path)
+            if remark:
+                return self.remark(remark)
             match = re.fullmatch(r"/seasons/([^/]+)", urlsplit(self.path).path)
             if not match:
                 return self.reply(404, "not found\n")
@@ -205,6 +299,9 @@ def make_handler(store, lock, write_token, read_token):
                        f"{len(members)} members, {runs} runs\n")
 
         def do_DELETE(self):
+            remark = REMARK_PATH.fullmatch(urlsplit(self.path).path)
+            if remark:
+                return self.remark(remark)
             match = re.fullmatch(r"/seasons/([^/]+)", urlsplit(self.path).path)
             if not match:
                 return self.reply(404, "not found\n")
@@ -275,7 +372,8 @@ def make_handler(store, lock, write_token, read_token):
             if path == "/history":
                 return json.dumps({"remarks": remarks_on(), "seasons": [
                     {"name": n, "ingested_at": w, "members": brief(
-                        store.load(n))} for n, w, _, _ in store.seasons()]})
+                        store.load(n), store.remarks(n))}
+                    for n, w, _, _ in store.seasons()]})
             if path == "/seasons":
                 return json.dumps([
                     {"name": n, "ingested_at": w, "members": m, "total": t}
@@ -292,12 +390,17 @@ def make_handler(store, lock, write_token, read_token):
                     if wanted in m.nickname.casefold()} if wanted else None
             day = int(query["day"]) if "day" in query else None
             when = next(w for n, w, _, _ in store.seasons() if n == name)
+            own = store.remarks(name)
+            shown = json.loads(report.as_json(
+                members, day, previous, before, only))
+            for m in shown:
+                if m["openid"] in own:
+                    m["remark"] = own[m["openid"]]
             return json.dumps({
                 "season": name, "ingested_at": when,
                 "compared_with": before if previous else None,
                 "remarks": remarks_on(),
-                "members": json.loads(report.as_json(
-                    members, day, previous, before, only)),
+                "members": shown,
                 "previous_members": brief(previous or [])})
 
         def read(self, path, query):

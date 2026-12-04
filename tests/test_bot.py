@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import urllib.parse
 import unittest
 from unittest import mock
 
@@ -397,6 +398,12 @@ class HistoryTest(unittest.TestCase):
         self.assertRegex(self.plain(embeds.history(self.data, "Bob")),
                          r"S46\s+1\s+1/1\s+2500\s+-\s+Did not finish attempt")
 
+    def test_history_shows_the_leader_s_own_remark(self):
+        bob = {m["member"]: m for m in self.data["seasons"][1]["members"]}
+        bob["Bob"]["remark"] = "Disconnected"
+        self.assertRegex(self.plain(embeds.history(self.data, "Bob")),
+                         r"S46\s+1\s+1/1\s+2500\s+-\s+Disconnected")
+
     def test_unknown_name_explains_what_to_do(self):
         with self.assertRaises(embeds.Empty) as raised:
             embeds.history(self.data, "Nobody")
@@ -560,6 +567,18 @@ class BotTest(unittest.TestCase):
             link = bot.card_url({"from": "2026-09", "to": "2026-10"}, data)
         self.assertEqual(link, "https://raid.example.org/card?from=2026-09"
                                 "&to=2026-10&v=2026-11-09+20%3A17%3A35")
+
+    def test_a_remark_set_by_hand_changes_the_cache_buster(self):
+        data = {"ingested_at": "2026-11-09 20:17:35 UTC", "members": [
+            {"openid": "o1"}, {"openid": "o2", "remark": "x"}]}
+        with mock.patch.object(bot, "PUBLIC", "https://raid.example.org"):
+            first = bot.card_url({"season": "S1"}, data)
+            data["members"][1]["remark"] = "y"
+            second = bot.card_url({"season": "S1"}, data)
+        self.assertNotEqual(first, second)
+        version = urllib.parse.parse_qs(urllib.parse.urlsplit(
+            first).query)["v"][0]
+        self.assertLessEqual(len(version), 32)   # the server drops longer
 
     def test_card_style_posts_no_link_for_an_empty_day(self):
         """An empty selection posts the message the text style shows."""

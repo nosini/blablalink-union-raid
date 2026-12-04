@@ -184,14 +184,19 @@ def check_url(url):
     return url
 
 
-def send(url, method, name, token, data=None, force=False):
-    """Call the server's /seasons/<name> with the write token."""
+def send(url, method, name, token, data=None, force=False, member=None):
+    """Call the server's /seasons/<name> (or, with `member`, that member's
+    remark under it) with the write token."""
     url = check_url(url)
     if not name or name in (".", ".."):
         raise SystemExit("error: invalid season name")
+    path = f"/seasons/{urllib.parse.quote(name, safe='')}"
+    if member is not None:
+        if not member.strip() or member.strip() in (".", ".."):
+            raise SystemExit("error: invalid member")
+        path += f"/remarks/{urllib.parse.quote(member.strip(), safe='')}"
     request = urllib.request.Request(
-        f"{url.rstrip('/')}/seasons/{urllib.parse.quote(name, safe='')}"
-        + ("?force=1" if force else ""),
+        f"{url.rstrip('/')}{path}" + ("?force=1" if force else ""),
         method=method, data=data,
         headers={"Authorization": f"Bearer {token}",
                  "Content-Type": "application/json"})
@@ -233,6 +238,18 @@ def cmd_push(args):
 
 def cmd_remove(args):
     send(args.url, "DELETE", args.season, write_token())
+
+
+def cmd_remark(args):
+    if args.clear == (args.text is not None):
+        raise SystemExit("error: give either the remark or --clear")
+    check_url(args.url)
+    season = stored_name(args.season)
+    if args.clear:
+        send(args.url, "DELETE", season, write_token(), member=args.member)
+    else:
+        send(args.url, "PUT", season, write_token(),
+             json.dumps({"text": args.text}).encode(), member=args.member)
 
 
 def stored_seasons(args):
@@ -386,6 +403,20 @@ def build_parser():
     remove.add_argument("--url", required=True)
     remove.add_argument("--season", required=True, help="the stored name")
     remove.set_defaults(func=cmd_remove)
+
+    remark = sub.add_parser(
+        "remark", help="give a member a remark of your own for a season, "
+        "shown on the server's day 2 sheet in place of the worked-out one "
+        "(token in RAID_WRITE_TOKEN)")
+    remark.add_argument("--url", required=True)
+    remark.add_argument("--season", required=True, help="the stored name")
+    remark.add_argument("member", help="nickname (or a unique part of it) "
+                        "or openid")
+    remark.add_argument("text", nargs="?", help="the remark, at most 64 "
+                        "characters; quote it if it has spaces")
+    remark.add_argument("--clear", action="store_true",
+                        help="remove it, back to the worked-out remark")
+    remark.set_defaults(func=cmd_remark)
 
     db = argparse.ArgumentParser(add_help=False)
     db.add_argument("--db", help="history database (default: "

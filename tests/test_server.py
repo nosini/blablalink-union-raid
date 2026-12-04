@@ -15,6 +15,7 @@ import time
 import unittest
 from unittest import mock
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from blablalink_union_raid import card, server, sheet
@@ -140,6 +141,70 @@ class ServerTest(unittest.TestCase):
                 for path in ("/report?format=json", "/history"):
                     text = self.call("GET", path, "r-token")[1]
                     self.assertIs(json.loads(text)["remarks"], on, path)
+
+    def remark(self, season, who, text=None, token="w-token", method=None):
+        data = None if text is None else json.dumps({"text": text}).encode()
+        path = (f"/seasons/{season}/remarks/"
+                f"{urllib.parse.quote(who, safe='')}")
+        return self.call(method or ("PUT" if data else "DELETE"), path,
+                         token, data)
+
+    def test_a_remark_of_the_leader_s_own(self):
+        self.put("S45", "season.json")
+        self.put("S46", "season2.json")
+        self.assertEqual(self.remark("S46", "bob", "Disconnected")[0], 200)
+        report = json.loads(self.call(
+            "GET", "/report?format=json&season=S46", "r-token")[1])
+        own = {m["member"]: m.get("remark") for m in report["members"]}
+        self.assertEqual(own, {"Bob": "Disconnected", "Dave": None,
+                               "Alice": None})
+        # shown without RAID_REMARKS, in place of 'Did not finish attempt'
+        cells = {c[1]: c[5] for c, _ in sheet.season(report).rows}
+        self.assertEqual(cells["Bob"], "Disconnected")
+        history = json.loads(self.call("GET", "/history", "r-token")[1])
+        bob = [{m["member"]: m for m in s["members"]}["Bob"]
+               for s in history["seasons"]]
+        self.assertEqual([b.get("remark") for b in bob],
+                         [None, "Disconnected"])
+        # a new push of the season keeps it
+        self.put("S46", "season2.json")
+        self.assertIn("Disconnected", self.call(
+            "GET", "/report?format=json", "r-token")[1])
+        # by openid, replacing it, then removing it
+        self.assertEqual(self.remark("S46", "o2", "Fine")[0], 200)
+        self.assertEqual(self.store.remarks("S46"), {"o2": "Fine"})
+        self.assertEqual(self.remark("S46", "Bob")[0], 200)
+        self.assertEqual(self.store.remarks("S46"), {})
+        self.assertEqual(self.remark("S46", "Bob")[0], 404)
+        # removing the season removes its remarks
+        self.remark("S46", "Bob", "Again")
+        self.call("DELETE", "/seasons/S46", "w-token")
+        self.put("S46", "season2.json")
+        self.assertEqual(self.store.remarks("S46"), {})
+
+    def test_a_remark_needs_the_write_token_and_one_member(self):
+        self.put("S46", "season2.json")
+        self.assertEqual(self.remark("S46", "Bob", "x", "r-token")[0], 401)
+        self.assertEqual(self.remark("S46", "Bob", "x", None)[0], 401)
+        self.assertEqual(self.remark("S47", "Bob", "x")[0], 404)
+        self.assertEqual(self.remark("S46", "Nobody", "x")[0], 404)
+        status, text = self.remark("S46", "e", "x")   # Dave and Alice
+        self.assertEqual(status, 409)
+        self.assertIn("give the openid", text)
+        self.assertEqual(self.remark("S46", "av", "x")[0], 200)  # Dave only
+        self.assertEqual(self.store.remarks("S46"), {"o4": "x"})
+
+    def test_a_remark_is_one_short_line(self):
+        self.put("S46", "season2.json")
+        for body in (b"", b"[]", b'{"text": 1}', b'{"text": " \\n "}',
+                     json.dumps({"text": "x" * 65}).encode(), b"nope",
+                     b'{"text": NaN}'):
+            status, _ = self.call("PUT", "/seasons/S46/remarks/Bob",
+                                  "w-token", body or None)
+            self.assertIn(status, (400, 413), body)
+        self.assertEqual(self.store.remarks("S46"), {})
+        self.remark("S46", "Bob", "  Two\nlines\x1b[31m\u202e  ")
+        self.assertEqual(self.store.remarks("S46"), {"o2": "Two lines[31m"})
 
     def test_empty_data_is_never_stored(self):
         empty = json.dumps({"GetUnionRaidData": {

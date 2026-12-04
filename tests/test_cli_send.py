@@ -90,6 +90,28 @@ class SendTest(unittest.TestCase):
         self.assertEqual(Recorder.requests[0][:2], ("PUT", "/seasons/a%2Fb"))
         self.assertEqual(Recorder.requests[0][2], "Bearer token")
 
+    def test_a_remark_goes_under_the_season(self):
+        cli.send(self.base, "PUT", "S1", "token", b"{}", member=" a/b ")
+        self.assertEqual(Recorder.requests[0][1], "/seasons/S1/remarks/a%2Fb")
+        for member in ("", " ", ".", ".."):
+            with self.assertRaises(SystemExit):
+                cli.send(self.base, "DELETE", "S1", "token", member=member)
+        self.assertEqual(len(Recorder.requests), 1)
+
+    def test_the_remark_command(self):
+        with mock.patch.dict(os.environ, {"RAID_WRITE_TOKEN": "t"}):
+            cli.main(["remark", "--url", self.base, "--season", "s46",
+                      "Bob", "Disconnected"])
+            cli.main(["remark", "--url", self.base, "--season", "S46",
+                      "--clear", "Bob"])
+            for bad in (["Bob"], ["--clear", "Bob", "text"]):
+                with self.assertRaises(SystemExit):
+                    cli.main(["remark", "--url", self.base, "--season",
+                              "S46"] + bad)
+        self.assertEqual([r[:2] for r in Recorder.requests],
+                         [("PUT", "/seasons/S46/remarks/Bob"),
+                          ("DELETE", "/seasons/S46/remarks/Bob")])
+
     def test_http_on_loopback_is_allowed(self):
         cli.send(self.base, "DELETE", "S1", "token")
         self.assertEqual(Recorder.requests[0][1], "/seasons/S1")

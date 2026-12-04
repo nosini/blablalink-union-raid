@@ -19,7 +19,9 @@ Member views stay coloured text in every style.
 """
 
 import asyncio
+import hashlib
 import io
+import json
 import os
 import sys
 import traceback
@@ -210,6 +212,12 @@ def card_url(params, data):
     params = {k: v for k, v in params.items() if v is not None}
     if data.get("ingested_at"):
         params["v"] = data["ingested_at"]
+        # a remark set by hand changes the image without a new push
+        own = sorted((m["openid"], m["remark"]) for m in
+                     data.get("members", []) if m.get("remark"))
+        if own:
+            params["v"] += "-" + hashlib.sha256(
+                json.dumps(own).encode()).hexdigest()[:8]
     query = urlencode(params)
     return f"{PUBLIC}/card?{query}" if query else f"{PUBLIC}/card"
 

@@ -213,6 +213,23 @@ from the stored runs alone; no data is sent anywhere to make them. While
 day 2 is still running, members who have not used all their runs yet show
 "Did not finish attempt".
 
+The union leader can also give a member a remark by hand for one season.
+It takes the place of the worked-out remark on that season's day 2, shows
+whether or not `RAID_REMARKS` is set, and stays when the season is pushed
+again. `remark` sends it with the write token, like `push`:
+
+```
+blablalink-union-raid remark --url https://raid.example.org --season S47 Alice "Disconnected, excused"
+blablalink-union-raid remark --url https://raid.example.org --season S47 --clear Alice
+```
+
+The member is a nickname, ignoring case, or a part of one that only one
+member's nickname contains, or an openid. When several members match, the
+server lists them with their openids; give the openid then. A remark is one
+line of at most 64 characters (quote it when it has spaces; put `--` before
+a remark that starts with `-`). `--clear` goes back to the worked-out
+remark. Removing the season removes its remarks too.
+
 ### Card images and link previews (optional)
 
 The coloured text tables wrap badly on a phone. `RAID_STYLE` picks what
@@ -255,8 +272,8 @@ rather than falling back to the bundled font.
 
 ### Write token from OpenBao (optional)
 
-Instead of `RAID_WRITE_TOKEN`, `push` and `remove` can read the token from
-OpenBao: set `BLABLALINK_UNION_RAID=openbao` (underscores: a shell can't
+Instead of `RAID_WRITE_TOKEN`, `push`, `remove` and `remark` can read the
+token from OpenBao: set `BLABLALINK_UNION_RAID=openbao` (underscores: a shell can't
 export a hyphenated name, though `env 'BLABLALINK-UNION-RAID=openbao' …` is
 accepted too). It then wins over `RAID_WRITE_TOKEN`. Without the variable
 nothing changes.

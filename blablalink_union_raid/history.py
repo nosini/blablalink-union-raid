@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS runs (
     boss_icon TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS runs_season ON runs(season_id);
+CREATE TABLE IF NOT EXISTS remarks (
+    season_id INTEGER NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
+    openid TEXT NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (season_id, openid)
+);
 """
 
 
@@ -131,6 +137,39 @@ class Store:
                  for m in members for r in m.runs])
         return bool(row)
 
+    def _season_id(self, name):
+        row = self.db.execute(
+            "SELECT id FROM seasons WHERE name = ?", (name,)).fetchone()
+        if not row:
+            raise HistoryError(
+                f"no season named {name!r}; stored: "
+                f"{', '.join(self.names()) or 'none'}")
+        return row[0]
+
+    def set_remark(self, name, openid, text):
+        """Give a member a remark of the union leader's own in a season,
+        in place of the worked-out one; None or "" removes it. False when
+        there was nothing to remove. Pushing the season again keeps it.
+        """
+        season_id = self._season_id(name)
+        with self.db:
+            if not text:
+                return self.db.execute(
+                    "DELETE FROM remarks WHERE season_id = ? AND openid = ?",
+                    (season_id, openid)).rowcount > 0
+            self.db.execute(
+                "INSERT INTO remarks (season_id, openid, text) "
+                "VALUES (?, ?, ?) ON CONFLICT (season_id, openid) "
+                "DO UPDATE SET text = excluded.text",
+                (season_id, openid, text))
+        return True
+
+    def remarks(self, name):
+        """openid -> the leader's own remark, for one season."""
+        return dict(self.db.execute(
+            "SELECT openid, text FROM remarks WHERE season_id = ?",
+            (self._season_id(name),)))
+
     def run_count(self, name):
         """Number of stored runs of a season, 0 if there is none."""
         return self.db.execute(
@@ -160,12 +199,7 @@ class Store:
         return [row[0] for row in self.seasons()]
 
     def load(self, name):
-        row = self.db.execute(
-            "SELECT id FROM seasons WHERE name = ?", (name,)).fetchone()
-        if not row:
-            raise HistoryError(
-                f"no season named {name!r}; stored: "
-                f"{', '.join(self.names()) or 'none'}")
+        season_id = self._season_id(name)
         members = {}
         for (openid, nickname, day, number, boss_id, boss_name, difficulty,
              level, step, damage, final_hit, monster_model_id, squad,
@@ -173,7 +207,7 @@ class Store:
                 "SELECT openid, nickname, day, number, boss_id, boss_name, "
                 "difficulty, level, step, damage, final_hit, "
                 "monster_model_id, squad, elements, boss_icon FROM runs "
-                "WHERE season_id = ? ORDER BY rowid", (row[0],)):
+                "WHERE season_id = ? ORDER BY rowid", (season_id,)):
             member = members.setdefault(openid, Member(openid, nickname))
             member.runs.append(Run(
                 day, number, difficulty, level, boss_id, boss_name, step,

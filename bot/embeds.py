@@ -210,7 +210,7 @@ def history(data, name):
         in_season = any(m["member"].strip().casefold() == wanted
                         for m in members)
         taken_part = taken_part or in_season
-        hit = next(((rank, entry) for rank, m, entry
+        hit = next(((rank, entry, m.get("remark")) for rank, m, entry
                     in sheet._ranked(played, full)
                     if m["member"].strip().casefold() == wanted), None)
         if in_season:
@@ -219,7 +219,8 @@ def history(data, name):
                 "season": season["name"], "full": full,
                 "rank": hit[0] if hit else None, "attempts": attempts,
                 "damage": hit[1]["total"] if hit else 0,
-                "remark": remark(hit[1], number, data.get("remarks", False))
+                "remark": remark(hit[1], number, data.get("remarks", False),
+                                 hit[2])
                 if hit else ("No runs", "red"),
                 "before": before})
         before = hit[0] if hit else None
