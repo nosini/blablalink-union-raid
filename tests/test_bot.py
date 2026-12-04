@@ -413,15 +413,15 @@ class FakeResponse:
     """A stand-in for an aiohttp response carrying PNG bytes."""
 
     def __init__(self, status=200, body=b"", content_type="image/png",
-                 text=None):
+                 text=None, length=True):
         self.status = status
         self.body = body
         self.content_type = content_type
         self.text_body = text if text is not None else \
             body.decode("utf-8", errors="replace")
-        self.content_length = len(body)
-        self.content = self
-        self.read_sizes = []
+        # a chunked response has no Content-Length
+        self.content_length = len(body) if length else None
+        self.content = FakeStream(body)
 
     async def __aenter__(self):
         return self
@@ -429,9 +429,8 @@ class FakeResponse:
     async def __aexit__(self, *exc):
         return False
 
-    async def read(self, size=-1):
-        self.read_sizes.append(size)
-        return self.body if size < 0 else self.body[:size]
+    async def read(self):
+        return self.body
 
     async def text(self):
         return self.text_body
@@ -440,15 +439,35 @@ class FakeResponse:
         return json.loads(self.text_body)
 
 
+class FakeStream:
+    """A stand-in for aiohttp's StreamReader: like the real one, read(n)
+    hands back only what has arrived, at most one network chunk."""
+
+    CHUNK = 1000
+
+    def __init__(self, body):
+        self.body = body
+        self.position = 0
+        self.read_sizes = []
+
+    async def read(self, size=-1):
+        self.read_sizes.append(size)
+        size = self.CHUNK if size < 0 else min(size, self.CHUNK)
+        chunk = self.body[self.position:self.position + size]
+        self.position += len(chunk)
+        return chunk
+
+
 class FakeSession:
     """A stand-in http_session; every request gets the same answer."""
 
     def __init__(self, status=200, body=b"png", content_type="image/png",
-                 error=None):
+                 error=None, length=True):
         self.status = status
         self.body = body
         self.content_type = content_type
         self.error = error
+        self.length = length
         self.queries = []
         self.options = []
         self.responses = []
@@ -458,7 +477,8 @@ class FakeSession:
         self.options.append(options)
         if self.error:
             raise self.error
-        response = FakeResponse(self.status, self.body, self.content_type)
+        response = FakeResponse(self.status, self.body, self.content_type,
+                                length=self.length)
         self.responses.append(response)
         return response
 
@@ -589,12 +609,31 @@ class BotTest(unittest.TestCase):
         self.assertTrue(sent["embeds"])
         self.assertNotIn("file", sent)
 
+    def test_an_image_in_many_chunks_arrives_whole(self):
+        # a real stream returns one chunk per read: a single read() cut
+        # the sheet off at the bottom
+        body = bytes(range(256)) * 40
+        session = FakeSession(body=body)
+        interaction = self.show(
+            raiders(32), style="image", table=sheet.season,
+            card=lambda d: {"season": d["season"]}, session=session)
+        sent = interaction.followup.send.await_args.kwargs
+        self.assertEqual(sent["file"].fp.read(), body)
+        self.assertGreater(len(session.responses[0].content.read_sizes), 2)
+
     def test_the_image_read_is_capped(self):
-        session = FakeSession()
-        self.show(raiders(32), style="image", table=sheet.season,
-                  card=lambda d: {"season": d["season"]}, session=session)
-        self.assertEqual(session.responses[0].read_sizes,
-                         [8 * 1024 * 1024 + 1])
+        limit = 8 * 1024 * 1024
+        session = FakeSession(body=b"x" * (limit + 1), length=False)
+        with mock.patch.object(FakeStream, "CHUNK", 1024 * 1024):
+            interaction = self.show(
+                raiders(32), style="image", table=sheet.season,
+                card=lambda d: {"season": d["season"]}, session=session)
+        sent = interaction.followup.send.await_args.kwargs
+        self.assertNotIn("file", sent)
+        sizes = session.responses[0].content.read_sizes
+        self.assertTrue(all(0 < size <= limit + 1 for size in sizes))
+        self.assertEqual(sum(min(size, 1024 * 1024) for size in sizes),
+                         limit + 1)
 
     def fetch_error(self, session):
         with mock.patch.object(bot.bot, "http_session", session):

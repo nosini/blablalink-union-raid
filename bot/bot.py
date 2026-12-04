@@ -181,10 +181,14 @@ async def sheet_image(query):
             limit = 8 * 1024 * 1024
             if response.content_length and response.content_length > limit:
                 return None
-            body = await response.content.read(limit + 1)
-            if len(body) > limit:
-                return None
-            return discord.File(io.BytesIO(body), "sheet.png")
+            # content.read(n) returns whatever has arrived, up to n bytes,
+            # not n bytes: keep reading until the end of the body
+            body = bytearray()
+            while chunk := await response.content.read(limit + 1 - len(body)):
+                body += chunk
+                if len(body) > limit:
+                    return None
+            return discord.File(io.BytesIO(bytes(body)), "sheet.png")
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return None
 
