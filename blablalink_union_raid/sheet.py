@@ -57,6 +57,42 @@ def change(previous, current):
     return "-", "grey"
 
 
+HARD_DAY = 2          # day 2 is hard mode, the last day of a season
+FULL_RUNS = 3         # attempts each member has on a day
+BLUNDER_PERCENT = 50  # a run below this share of the member's best
+
+
+def remarks(entry):
+    """The union leader's remarks on a member's day 2: 'Blundered' for a
+    run far below their best (a quit match), 'Did not finish attempt' for
+    missed attempts, 'Naisu Gemmu' otherwise.
+
+    A run that finished off a boss can be short for a good reason, so only
+    runs without the final hit count towards Blundered.
+    """
+    found = []
+    damage = [r["damage"] for r in entry["runs"] if not r["final_hit"]]
+    best = max(damage, default=0)
+    if best > 0 and any(d * 100 < best * BLUNDER_PERCENT for d in damage):
+        found.append("Blundered")
+    if len(entry["runs"]) < FULL_RUNS:
+        found.append("Did not finish attempt")
+    return found or ["Naisu Gemmu"]
+
+
+def remark(entry, number):
+    """(text, colour) of the Remark column for a day entry."""
+    _, finishers = counts(entry)
+    found = remarks(entry) if number == HARD_DAY else []
+    if finishers:
+        found.append(f"Finisher x{finishers}")
+    if number != HARD_DAY:
+        colour = "blue" if finishers else None
+    else:
+        colour = "green" if found[0] == "Naisu Gemmu" else "red"
+    return ", ".join(found), colour
+
+
 def counts(entry_or_member):
     """(attempts, finishing blows) of a day entry or of a member's season."""
     entries = entry_or_member["days"].values() if "days" in entry_or_member \
@@ -117,7 +153,8 @@ def _day_sheet(data, number, before, note):
         raise Empty(f"No runs on day {number} of {data['season']}.")
     rows = []
     for rank, m, entry in _ranked(played, full):
-        attempts, finishers = counts(entry)
+        attempts, _ = counts(entry)
+        text, tint = remark(entry, number)
         if not before:
             sign, colour = "-", "grey"
         elif m["openid"] not in before:
@@ -125,10 +162,9 @@ def _day_sheet(data, number, before, note):
         else:
             sign, colour = change(before[m["openid"]], rank)
         rows.append(([rank, m["member"], f"{attempts}/{full}",
-                      entry["total"] // 10**6, sign,
-                      f"Finisher x{finishers}" if finishers else ""],
+                      entry["total"] // 10**6, sign, text],
                      [None, None, "red" if attempts < full else None, None,
-                      colour, "blue" if finishers else None]))
+                      colour, tint]))
     total = sum(e["total"] for _, e in played)
     intro = f"**Day total** {short(total)} · {len(played)} members"
     footer = f"Updated {data['ingested_at']}"

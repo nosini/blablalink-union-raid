@@ -195,6 +195,23 @@ the new data has no runs (`push` then says so and sends nothing, and the
 server refuses it too) or less than half the stored runs (`push --force`
 overrides that).
 
+### Remarks
+
+On day 2 (hard mode, the last day of a season) the Remark column of
+`/raid season`, `/raid day 2` and `/raid me` gives each member one or more
+remarks:
+
+- **Blundered**: one run did less than half of the member's best run
+  that day, as happens when a run is quit by mistake. A run that finished
+  off a boss is not counted, since it can be short for a good reason.
+- **Did not finish attempt**: fewer than 3 runs on day 2.
+- **Naisu Gemmu**: neither of the above.
+
+"Finisher" follows when the member finished off a boss. The remarks come
+from the stored runs alone; no data is sent anywhere to make them. While
+day 2 is still running, members who have not used all their runs yet show
+"Did not finish attempt".
+
 ### Card images and link previews (optional)
 
 The coloured text tables wrap badly on a phone. `RAID_STYLE` picks what

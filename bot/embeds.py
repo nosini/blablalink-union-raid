@@ -23,6 +23,7 @@ Empty = sheet.Empty
 short = sheet.short
 change = sheet.change
 counts = sheet.counts
+remark = sheet.remark
 day_ranking = sheet.day_ranking
 last_day = sheet.last_day
 SHEET = sheet.SHEET
@@ -213,12 +214,14 @@ def history(data, name):
                     in sheet._ranked(played, full)
                     if m["member"].strip().casefold() == wanted), None)
         if in_season:
-            attempts, finishers = counts(hit[1]) if hit else (0, 0)
+            attempts, _ = counts(hit[1]) if hit else (0, 0)
             results.append({
                 "season": season["name"], "full": full,
                 "rank": hit[0] if hit else None, "attempts": attempts,
                 "damage": hit[1]["total"] if hit else 0,
-                "finishers": finishers, "before": before})
+                "remark": remark(hit[1], number) if hit else ("No runs",
+                                                             "red"),
+                "before": before})
         before = hit[0] if hit else None
     if not taken_part:
         raise Empty(f"No Union Raid member named {plain(name.strip())!r} "
@@ -235,12 +238,9 @@ def history(data, name):
         missed = r["attempts"] < r["full"]
         rows.append((
             [clip(r["season"]), r["rank"] or "-", f"{r['attempts']}/{r['full']}",
-             r["damage"] // 10**6, sign,
-             f"Finisher x{r['finishers']}" if r["finishers"] else
-             "No runs" if r["rank"] is None else ""],
+             r["damage"] // 10**6, sign, r["remark"][0]],
             [None, None, "red" if missed else None, None, colour,
-             "blue" if r["finishers"] else "red" if r["rank"] is None
-             else None]))
+             r["remark"][1]]))
     ranked = [r for r in results if r["rank"]]
     intro = f"**{len(results)} seasons**"
     if ranked:

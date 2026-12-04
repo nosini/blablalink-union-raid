@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The union leader's remarks on the season sheet's day 2."""
+
+import unittest
+
+from blablalink_union_raid import sheet
+
+B = 10**9
+
+
+def member(openid, name, days):
+    """Report JSON for one member; `days` maps a day to [(damage, kill)]."""
+    entries = {}
+    for number, runs in days.items():
+        entries[str(number)] = {
+            "total": sum(d for d, _ in runs),
+            "runs": [{"run": i, "damage": d, "final_hit": kill, "boss": "B",
+                      "elements": [], "boss_icon": "", "squad": []}
+                     for i, (d, kill) in enumerate(runs, 1)]}
+    return {"openid": openid, "member": name, "days": entries}
+
+
+def season(*members):
+    return {"season": "S1", "ingested_at": "t", "compared_with": None,
+            "members": list(members), "previous_members": []}
+
+
+def remarks(data):
+    """member name -> (Remark cell, its colour)."""
+    built = sheet.season(data)
+    return {cells[1]: (cells[5], colours[5])
+            for cells, colours in built.rows}
+
+
+class RemarkTest(unittest.TestCase):
+    def test_a_quit_run_is_a_blunder_but_a_boss_kill_is_not(self):
+        # 16.622B, a 7.1B run that finished a boss, then a 1.9B quit
+        got = remarks(season(member("a", "Quitter", {
+            1: [(B, False)] * 3,
+            2: [(16_622_000_000, False), (7_100_000_000, True),
+                (1_900_000_000, False)]})))
+        self.assertEqual(got["Quitter"],
+                         ("Blundered, Finisher x1", "red"))
+
+    def test_a_short_boss_kill_alone_is_naisu_gemmu(self):
+        got = remarks(season(member("a", "Killer", {
+            2: [(16 * B, False), (B, True), (15 * B, False)]})))
+        self.assertEqual(got["Killer"],
+                         ("Naisu Gemmu, Finisher x1", "green"))
+
+    def test_three_good_runs_are_naisu_gemmu(self):
+        got = remarks(season(member("a", "Steady", {
+            2: [(10 * B, False), (9 * B, False), (8 * B, False)]})))
+        self.assertEqual(got["Steady"], ("Naisu Gemmu", "green"))
+
+    def test_missing_runs_did_not_finish(self):
+        got = remarks(season(
+            member("a", "Full", {2: [(B, False)] * 3}),
+            member("b", "Two", {2: [(B, False)] * 2})))
+        self.assertEqual(got["Two"], ("Did not finish attempt", "red"))
+
+    def test_a_blunder_and_missed_runs_show_both(self):
+        got = remarks(season(member("a", "Both", {
+            2: [(10 * B, False), (B, False)]})))
+        self.assertEqual(got["Both"],
+                         ("Blundered, Did not finish attempt", "red"))
+
+    def test_a_run_at_half_of_the_best_is_not_a_blunder(self):
+        got = remarks(season(member("a", "Edge", {
+            2: [(8 * B, False), (4 * B, False), (8 * B, False)]})))
+        self.assertEqual(got["Edge"], ("Naisu Gemmu", "green"))
+        got = remarks(season(member("a", "Below", {
+            2: [(8 * B, False), (4 * B - 1, False), (8 * B, False)]})))
+        self.assertEqual(got["Below"][0], "Blundered")
+
+    def test_day_1_has_no_remarks(self):
+        # a season still on day 1: the sheet shows day 1 without remarks
+        got = remarks(season(
+            member("a", "Early", {1: [(B, False)] * 2}),
+            member("b", "Killer", {1: [(B, True)]})))
+        self.assertEqual(got["Early"], ("", None))
+        self.assertEqual(got["Killer"], ("Finisher x1", "blue"))
+
+    def test_the_day_2_sheet_has_remarks_too(self):
+        data = season(member("a", "Steady", {
+            1: [(B, False)] * 3, 2: [(B, False)] * 3}))
+        self.assertEqual(sheet.day(data, 2).rows[0][0][5], "Naisu Gemmu")
+        self.assertEqual(sheet.day(data, 1).rows[0][0][5], "")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -389,6 +389,11 @@ class HistoryTest(unittest.TestCase):
         text = self.plain(embeds.history(self.data, "Alice"))
         self.assertRegex(text, r"S46\s+-\s+0/1\s+0\s+-\s+No runs")
 
+    def test_day_2_shows_the_leader_s_remark(self):
+        # S46 day 2: Bob made one run, so did not finish his attempts
+        self.assertRegex(self.plain(embeds.history(self.data, "Bob")),
+                         r"S46\s+1\s+1/1\s+2500\s+-\s+Did not finish attempt")
+
     def test_unknown_name_explains_what_to_do(self):
         with self.assertRaises(embeds.Empty) as raised:
             embeds.history(self.data, "Nobody")
