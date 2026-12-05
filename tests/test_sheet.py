@@ -113,7 +113,7 @@ class RemarkTest(unittest.TestCase):
         self.assertEqual(sheet.day(data, 2).rows[0][0][5], "Naisu Gemmu")
         self.assertEqual(sheet.day(data, 1).rows[0][0][5], "")
 
-    def test_an_own_remark_without_day_2_runs_gets_a_row(self):
+    def test_members_without_runs_that_day_get_a_row(self):
         late = member("b", "Late", {1: [(B, False)] * 3})
         late["remark"] = "Overslept"
         away = {"openid": "~away", "member": "Away", "total": 0, "days": {},
@@ -123,13 +123,17 @@ class RemarkTest(unittest.TestCase):
                       away, late, quiet)
         rows = [(cells, colours) for cells, colours in sheet.season(data).rows]
         self.assertEqual([cells[1] for cells, _ in rows],
-                         ["Full", "Away", "Late"])
+                         ["Full", "Away", "Late", "Quiet"])
         self.assertEqual(rows[1], (["-", "Away", "0/3", 0, "-", "On holiday"],
                                    [None, None, "red", None, "grey",
                                     "yellow"]))
-        # only on day 2, where the remarks are
-        self.assertEqual([c[1] for c, _ in sheet.day(data, 1).rows],
-                         ["Late", "Quiet"])
+        self.assertEqual(rows[3], (["-", "Quiet", "0/3", 0, "-", "No runs"],
+                                   [None, None, "red", None, "grey", "red"]))
+        self.assertIn("1 members · 3 without runs", sheet.season(data).intro)
+        # the leader's own remarks are for day 2 only
+        self.assertEqual([(c[1], c[5]) for c, _ in sheet.day(data, 1).rows],
+                         [("Late", ""), ("Quiet", ""), ("Away", "No runs"),
+                          ("Full", "No runs")])
 
 
 

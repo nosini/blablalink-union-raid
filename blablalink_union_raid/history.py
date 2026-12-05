@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS remarks (
     nickname TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (season_id, openid)
 );
+CREATE TABLE IF NOT EXISTS roster (
+    season_id INTEGER NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL,
+    nickname TEXT NOT NULL,
+    PRIMARY KEY (season_id, member_id)
+);
 """
 
 
@@ -111,9 +117,12 @@ class Store:
     def close(self):
         self.db.close()
 
-    def save(self, name, members):
+    def save(self, name, members, roster=None):
         """Store a season. Saving a name again replaces its runs, keeping its
         place in the history, so a running season can be ingested repeatedly.
+
+        `roster`, [(member_id, nickname)] of the union's members, replaces
+        the stored one; None keeps it.
         """
         when = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
         with self.db:
@@ -140,7 +149,21 @@ class Store:
                   r.damage, int(r.final_hit), r.monster_model_id,
                   json.dumps(r.squad), json.dumps(r.elements), r.boss_icon)
                  for m in members for r in m.runs])
+            if roster is not None:
+                self.db.execute(
+                    "DELETE FROM roster WHERE season_id = ?", (season_id,))
+                self.db.executemany(
+                    "INSERT OR REPLACE INTO roster (season_id, member_id, "
+                    "nickname) VALUES (?, ?, ?)",
+                    [(season_id, member_id, nickname)
+                     for member_id, nickname in roster])
         return bool(row)
+
+    def roster(self, name):
+        """[(member_id, nickname)] of the union's members as last pushed."""
+        return self.db.execute(
+            "SELECT member_id, nickname FROM roster WHERE season_id = ? "
+            "ORDER BY member_id", (self._season_id(name),)).fetchall()
 
     def _season_id(self, name):
         row = self.db.execute(

@@ -197,5 +197,30 @@ def parse(data, lang="en"):
                   key=lambda m: (-m.total, m.nickname, m.openid))
 
 
+MAX_ROSTER = 100        # a union has at most 32 members
+ROSTER_NAME_CHARS = 64
+
+
+def roster(response):
+    """[(member_id, nickname)] from a GetGuildMembers response, or None
+    when it has no usable member list."""
+    data = response.get("data") if isinstance(response, dict) else None
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return None
+    found = {}
+    for item in items[:MAX_ROSTER]:
+        if not isinstance(item, dict):
+            continue
+        member_id, nickname = item.get("member_id"), item.get("nickname")
+        if isinstance(member_id, bool) \
+                or not isinstance(member_id, (str, int)) \
+                or not str(member_id).strip():
+            continue
+        nickname = nickname if isinstance(nickname, str) else ""
+        found[str(member_id).strip()[:64]] = nickname[:ROSTER_NAME_CHARS]
+    return sorted(found.items()) or None
+
+
 def days(members):
     return sorted({run.day for member in members for run in member.runs})

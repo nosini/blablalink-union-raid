@@ -198,6 +198,19 @@ class StoreTests(unittest.TestCase):
         store.set_remark("s1", "~bob", "Away", "Bob")
         self.assertEqual(store.runless("s1"), [("~bob", "Bob")])
 
+    def test_the_member_list_is_kept_until_a_new_one(self):
+        store = Store(self.path)
+        store.save("s1", [member("o1", "Alice", 10)], [("o1", "Alice"),
+                                                       ("o2", "Bob")])
+        self.assertEqual(store.roster("s1"), [("o1", "Alice"), ("o2", "Bob")])
+        store.save("s1", [member("o1", "Alice", 20)])
+        self.assertEqual(len(store.roster("s1")), 2)
+        store.save("s1", [member("o1", "Alice", 20)], [("o3", "Cy")])
+        self.assertEqual(store.roster("s1"), [("o3", "Cy")])
+        store.delete("s1")
+        self.assertEqual(store.db.execute(
+            "SELECT COUNT(*) FROM roster").fetchone()[0], 0)
+
     def test_intermediate_columns_are_dropped(self):
         store = Store(self.path)
         store.db.execute("ALTER TABLE runs ADD COLUMN element_id INTEGER DEFAULT 0")

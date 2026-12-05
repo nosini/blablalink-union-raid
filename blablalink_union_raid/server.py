@@ -16,6 +16,10 @@ exposure are the reverse proxy's job; this listens on plain HTTP.
                              place of the worked-out one on day 2; with
                              "no_runs": true, <member> may also be the
                              nickname of a member without runs
+
+A season's JSON from `fetch` may carry GetGuildMembers, the union's members
+when it was fetched; they are stored with it, and the sheets list those
+who have no runs on a day.
     DELETE /seasons/<name>/remarks/<member>
                              back to the worked-out remark (write token)
     GET /seasons             one line per stored season
@@ -48,7 +52,8 @@ from . import compare as comparison
 from . import report
 from . import sheet
 from .history import HistoryError, Store
-from .model import DataError, Member, days, parse
+from .api import short_openid
+from .model import DataError, Member, days, parse, roster
 from .text import plain
 
 MAX_BODY = 20 * 1024 * 1024
@@ -162,36 +167,73 @@ def runless_key(nickname):
     return RUNLESS + one_line(nickname).casefold()
 
 
-def season_remarks(store, name, members):
-    """openid -> the union leader's own remark in a season, and the members
-    without runs who have one, as Members without runs.
+class People:
+    """Who a season shows: the members with runs, then those of the union's
+    member list without runs and those the leader gave a remark without
+    runs, as Members without runs."""
 
-    A remark given to a member without runs goes to the member with that
-    nickname once their runs are stored, as long as only one has it.
+    def __init__(self, members):
+        self.members = list(members)
+        self.ids = {}
+        self.names = {}
+        for m in self.members:
+            self.add(m)
+
+    def add(self, member):
+        self.ids.setdefault(short_openid(member.openid), member)
+        self.names.setdefault(one_line(member.nickname).casefold(),
+                              []).append(member)
+
+    def find(self, member_id=None, nickname=None):
+        """The member with this id, or the only one with this nickname."""
+        if member_id and short_openid(member_id) in self.ids:
+            return self.ids[short_openid(member_id)]
+        if not nickname or not one_line(nickname):
+            return None
+        found = self.names.get(one_line(nickname).casefold(), [])
+        return found[0] if len(found) == 1 else None
+
+    def join(self, member):
+        self.members.append(member)
+        self.add(member)
+
+
+def season_people(store, name, members):
+    """(everyone the season shows, openid -> the leader's own remark).
+
+    A member of the union's list is matched to runs by id, or failing that
+    by nickname. A remark given to a member without runs goes to the member
+    with that nickname once they are listed or have runs, as long as only
+    one has it.
     """
-    own = store.remarks(name)
-    named = {}
-    for m in members:
-        named.setdefault(one_line(m.nickname).casefold(), []).append(m)
-    runless = []
+    people = People(members)
+    for member_id, nickname in store.roster(name):
+        if not people.find(member_id, nickname):
+            people.join(Member(member_id, nickname))
+    own = {}
+    remarks = store.remarks(name)
+    for key, text in remarks.items():
+        if not key.startswith(RUNLESS):
+            member = people.find(key)
+            if member:
+                own[member.openid] = text
     for key, nickname in store.runless(name):
-        text = own.pop(key, None)
-        if text is None:
+        if key not in remarks:
             continue
-        found = named.get(one_line(nickname).casefold(), [])
-        if len(found) == 1:
-            own.setdefault(found[0].openid, text)
-        else:
-            own[key] = text
-            runless.append(Member(key, nickname))
-    return own, runless
+        member = people.find(nickname=nickname)
+        if member is None:
+            member = Member(key, nickname)
+            people.join(member)
+        own.setdefault(member.openid, remarks[key])
+    return people.members, own
 
 
 def runless_entry(member, own, day):
-    """The report JSON of a member without runs who has a remark."""
+    """The report JSON of a member without runs."""
     return {"openid": member.openid, "member": member.nickname, "total": 0,
             "level": 0, "days": {}, **({"rank": None} if day is None else {}),
-            "remark": own[member.openid]}
+            **({"remark": own[member.openid]}
+               if member.openid in own else {})}
 
 
 def make_handler(store, lock, write_token, read_token):
@@ -294,22 +336,22 @@ def make_handler(store, lock, write_token, read_token):
                                       "characters\n")
             try:
                 with lock:
-                    members = store.load(name)
-                    _, runless = season_remarks(store, name, members)
+                    everyone, _ = season_people(store, name, store.load(name))
                     try:
-                        member = find_member(members + runless, who,
+                        member = find_member(everyone, who,
                                              partial=not no_runs)
                     except MemberError as exc:
                         if not (no_runs and str(exc).startswith("no ")):
                             raise
                         member = Member(runless_key(who), one_line(who))
-                    if member.runs:
+                    runless = member.openid.startswith(RUNLESS)
+                    if runless:
+                        changed = store.set_remark(
+                            name, member.openid, text, member.nickname)
+                    else:
                         changed = store.set_remark(
                             name, member.openid, text,
                             replaces=[runless_key(member.nickname)])
-                    else:
-                        changed = store.set_remark(
-                            name, member.openid, text, member.nickname)
             except HistoryError as exc:
                 return self.reply(404, f"{exc}\n")
             except MemberError as exc:
@@ -320,7 +362,7 @@ def make_handler(store, lock, write_token, read_token):
                 return self.reply(404, f"{exc}{hint}\n")
             nickname = plain(member.nickname)
             if text:
-                who = member.openid if member.runs else "no runs"
+                who = "no runs" if runless else member.openid
                 return self.reply(200, f"{name}: {nickname} ({who})"
                                   f" now has the remark {text!r}\n")
             if not changed:
@@ -354,6 +396,8 @@ def make_handler(store, lock, write_token, read_token):
                 body = json.loads(self.rfile.read(length),
                                   parse_constant=_no_constants)
                 members = parse(raid_data(body))
+                listed = roster(body.get("GetGuildMembers")) \
+                    if isinstance(body, dict) else None
             except (ValueError, RecursionError, DataError) as exc:
                 return self.reply(400, f"not union raid data: {exc}\n")
             runs = sum(len(m.runs) for m in members)
@@ -367,7 +411,7 @@ def make_handler(store, lock, write_token, read_token):
                                 f"{runs}; not replaced "
                                 f"(use force to override)\n")
                 else:
-                    replaced = store.save(name, members)
+                    replaced = store.save(name, members, listed)
             if conflict:
                 return self.reply(409, conflict)
             self.reply(200, f"{'replaced' if replaced else 'stored'} {name}: "
@@ -447,10 +491,9 @@ def make_handler(store, lock, write_token, read_token):
             if path == "/history":
                 seasons = []
                 for n, w, _, _ in store.seasons():
-                    members = store.load(n)
-                    own, runless = season_remarks(store, n, members)
+                    everyone, own = season_people(store, n, store.load(n))
                     seasons.append({"name": n, "ingested_at": w,
-                                    "members": brief(members + runless, own)})
+                                    "members": brief(everyone, own)})
                 return json.dumps({"remarks": remarks_on(),
                                    "seasons": seasons})
             if path == "/seasons":
@@ -469,13 +512,14 @@ def make_handler(store, lock, write_token, read_token):
                     if wanted in m.nickname.casefold()} if wanted else None
             day = int(query["day"]) if "day" in query else None
             when = next(w for n, w, _, _ in store.seasons() if n == name)
-            own, runless = season_remarks(store, name, members)
+            everyone, own = season_people(store, name, members)
             shown = json.loads(report.as_json(
                 members, day, previous, before, only))
             for m in shown:
                 if m["openid"] in own:
                     m["remark"] = own[m["openid"]]
-            shown += [runless_entry(m, own, day) for m in runless
+            shown += [runless_entry(m, own, day)
+                      for m in everyone[len(members):]
                       if not wanted or wanted in m.nickname.casefold()]
             return json.dumps({
                 "season": name, "ingested_at": when,

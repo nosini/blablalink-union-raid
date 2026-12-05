@@ -309,12 +309,26 @@ class Api(unittest.TestCase):
                          "18377088987798847343")
 
     def test_current_season_requests(self):
-        client, calls = self.client([{"code": 0, "data": {}}] * 2)
-        client.current_season("g1", "84", "29080-123")
+        client, calls = self.client([{"code": 0, "data": {}}] * 3)
+        result = client.current_season("g1", "84", "29080-123")
         self.assertEqual(calls[0], (f"{api.API}/GetUnionRaidData",
                                     {"guild_id": "g1", "nikke_area_id": 84,
                                      "intl_open_id": "123"}))
         self.assertTrue(calls[1][0].endswith("/GetUnionRaidLevelInfo"))
+        # the union's members, asked as the website's union page does
+        self.assertEqual(calls[2], (f"{api.API}/GetGuildMembers",
+                                    {"guild_id": "g1", "nikke_area_id": "84"}))
+        self.assertIn("GetGuildMembers", result)
+
+    def test_the_season_is_read_without_the_member_list(self):
+        client, _ = self.client([{"code": 0, "data": {}}] * 2
+                                + [{"code": 5, "msg": "nope"}])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            result = client.current_season("g1", "84")
+        self.assertEqual(sorted(result), ["GetUnionRaidData",
+                                          "GetUnionRaidLevelInfo"])
+        self.assertIn("member list", err.getvalue())
 
     def test_past_season_requests(self):
         client, calls = self.client([{"code": 0, "data": {}}] * 2)

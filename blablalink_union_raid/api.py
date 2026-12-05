@@ -11,6 +11,7 @@ from http.cookiejar import CookieJar, LoadError, MozillaCookieJar
 import http.client
 import json
 import sqlite3
+import sys
 import urllib.error
 import urllib.request
 
@@ -210,10 +211,21 @@ class Client:
         params = {"guild_id": guild_id, "nikke_area_id": area_number(area_id)}
         if openid:
             params["intl_open_id"] = short_openid(openid)
-        return {
+        result = {
             "GetUnionRaidData": self.call("GetUnionRaidData", params),
             "GetUnionRaidLevelInfo": self.call("GetUnionRaidLevelInfo", params),
         }
+        # The union's members as they are now, so the sheets can list who
+        # has no runs; only for the running season, since a past season's
+        # members may have been others. The union page asks the same.
+        try:
+            result["GetGuildMembers"] = self.call("GetGuildMembers", {
+                "guild_id": guild_id,
+                "nikke_area_id": str(area_number(area_id))})
+        except ApiError as exc:
+            print(f"warning: can't read the union's member list: {exc}",
+                  file=sys.stderr)
+        return result
 
     def past_season(self, guild_id, area_id, season_id):
         if not guild_id or not area_id:

@@ -195,6 +195,18 @@ the new data has no runs (`push` then says so and sends nothing, and the
 server refuses it too) or less than half the stored runs (`push --force`
 overrides that).
 
+While a season runs, `push` and `fetch` also read the union's member list,
+as the website's union page does, so the sheets can list who has not hit
+yet. Each day's sheet lists the members without runs that day below the
+ranked members, with `-` as their rank, `0/3` attempts and "No runs", and
+the intro counts them. `/raid me` shows "No runs" for those seasons too. A
+listed member is matched to their runs by id, or by nickname when the id
+does not match. Each push replaces the stored list; a push without one (a
+finished season read with the past-season request) keeps it. When the list
+can't be read, `push` warns and sends the runs without it. Members who
+played on another day of the season are listed on a day they missed even
+without the member list.
+
 ### Remarks
 
 Remarks are off by default. With `RAID_REMARKS=1` set on the server (the
@@ -237,12 +249,12 @@ take part at all) needs `--no-runs` and their nickname in full:
 blablalink-union-raid remark --url https://raid.example.org --season S47 --no-runs Carol "On holiday"
 ```
 
-Without `--no-runs`, a name that matches no member is refused, so a typo
-does not add a member. Members whose remark is set but who have no runs on
-day 2 (also those who only played day 1) are listed below the ranked
-members on the day 2 sheet, with `-` as their rank and `0/3` attempts, and
-`/raid me` shows the remark in place of "No runs". If runs under that
-nickname are pushed later, the remark goes to that member. `--clear Carol`
+A member on the union's member list (see above) is found like a member
+with runs and needs no `--no-runs`. Without `--no-runs`, a name that
+matches no member is refused, so a typo does not add a member. On day 2,
+the remark of a member without runs that day shows in place of "No runs",
+and `/raid me` shows it too. If that nickname appears on the member list
+or with runs later, the remark goes to that member. `--clear Carol`
 removes the remark again, without `--no-runs`.
 
 ### Card images and link previews (optional)

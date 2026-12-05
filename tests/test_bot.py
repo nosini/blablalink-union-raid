@@ -72,7 +72,9 @@ class EmbedTest(unittest.TestCase):
         built = embeds.season(wrapped(self.new, self.old))
         text = self.plain(built)
         self.assertIn("day 2", built[0].title)
-        self.assertNotIn("Alice", text)  # Alice never played day 2
+        # Alice never played day 2
+        self.assertRegex(text, r"-\s+Alice\s+0/1\s+0\s+-\s+No runs")
+        self.assertIn("2 members · 1 without runs", text)
         # day 2: Bob 2500, Dave 500. Last season's day 2: Alice 1000,
         # Bob 2100 -> Bob was 1st and stays, Dave is new.
         self.assertRegex(text, r"1\s+Bob\s+1/1\s+2500\s+-")

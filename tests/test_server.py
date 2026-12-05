@@ -234,7 +234,7 @@ class ServerTest(unittest.TestCase):
                 sheet.season(self.report("S46")).rows}
         self.assertEqual(rows["Carol"], ["-", "Carol", "0/1", 0, "-",
                                          "On holiday"])
-        self.assertNotIn("Alice", rows)      # missed day 2, has no remark
+        self.assertEqual(rows["Alice"][5], "No runs")   # missed day 2
         self.assertEqual([m["member"] for m in
                           self.report("S46", "&member=car")["members"]],
                          ["Carol"])
@@ -279,6 +279,73 @@ class ServerTest(unittest.TestCase):
                           [None, None, "red", None, "grey", "yellow"]))
         day1 = [cells[1] for cells, _ in sheet.day(self.report("S45"), 1).rows]
         self.assertEqual(day1.count("Carol"), 1)
+
+    def put_listed(self, name, fixture, *listed):
+        """Push a season with the union's member list, as `fetch` writes it."""
+        body = {"GetUnionRaidData": json.loads(
+                    (FIXTURES / fixture).read_text()),
+                "GetGuildMembers": {"code": 0, "data": {"items": [
+                    {"member_id": i, "nickname": n, "synchro_level": 500}
+                    for i, n in listed]}}}
+        return self.call("PUT", f"/seasons/{name}", "w-token",
+                         json.dumps(body).encode())
+
+    def test_the_union_s_members_without_runs_are_listed(self):
+        # Bob by id, Alice by nickname (another id form), Erin has no runs
+        status, _ = self.put_listed("S46", "season2.json", ("o2", "Bob"),
+                                    ("29080-1", "Alice"), ("o4", "Dave"),
+                                    ("e5", "Erin"))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.store.roster("S46"), [
+            ("29080-1", "Alice"), ("e5", "Erin"), ("o2", "Bob"),
+            ("o4", "Dave")])
+        report = self.report("S46")
+        self.assertEqual([m["member"] for m in report["members"]],
+                         ["Bob", "Dave", "Alice", "Erin"])
+        self.assertEqual(report["members"][3]["days"], {})
+        rows = [(c[1], c[2], c[5]) for c, _ in sheet.season(report).rows]
+        self.assertEqual(rows, [("Bob", "1/1", ""), ("Dave", "1/1", ""),
+                                ("Alice", "0/1", "No runs"),
+                                ("Erin", "0/1", "No runs")])
+        day1 = [(c[1], c[5]) for c, _ in sheet.day(report, 1).rows]
+        self.assertEqual(day1[-1], ("Erin", "No runs"))
+        history = json.loads(self.call("GET", "/history", "r-token")[1])
+        self.assertIn("Erin", [m["member"] for m in
+                               history["seasons"][0]["members"]])
+        # a listed member takes a remark without --no-runs, under their id
+        self.assertEqual(self.remark("S46", "erin", "Excused")[0], 200)
+        self.assertEqual(self.store.remarks("S46"), {"e5": "Excused"})
+        # a push without the list keeps it; one with it replaces it
+        self.put("S46", "season2.json")
+        self.assertIn("Erin", [m["member"] for m in self.report("S46")[
+            "members"]])
+        self.put_listed("S46", "season2.json", ("o2", "Bob"))
+        self.assertEqual(self.store.roster("S46"), [("o2", "Bob")])
+        self.assertNotIn("Erin", [m["member"] for m in self.report("S46")[
+            "members"]])
+
+    def test_a_remark_without_runs_goes_to_the_listed_member(self):
+        self.put("S46", "season2.json")
+        self.remark("S46", "Erin", "On holiday", no_runs=True)
+        self.put_listed("S46", "season2.json", ("e5", "Erin"))
+        erin = [m for m in self.report("S46")["members"]
+                if m["member"] == "Erin"]
+        self.assertEqual([(m["openid"], m["remark"]) for m in erin],
+                         [("e5", "On holiday")])
+        self.assertEqual(self.remark("S46", "Erin", "Back")[0], 200)
+        self.assertEqual(self.store.remarks("S46"), {"e5": "Back"})
+
+    def test_a_broken_member_list_is_left_out(self):
+        for listed in (None, [], "x", {"data": {"items": "x"}},
+                       {"data": {"items": [{"member_id": True},
+                                           {"nickname": "No id"}, 5]}}):
+            body = {"GetUnionRaidData": json.loads(
+                        (FIXTURES / "season2.json").read_text()),
+                    "GetGuildMembers": listed}
+            status, _ = self.call("PUT", "/seasons/S46", "w-token",
+                                  json.dumps(body).encode())
+            self.assertEqual(status, 200, listed)
+            self.assertEqual(self.store.roster("S46"), [], listed)
 
     def test_a_member_without_runs_needs_a_short_nickname(self):
         self.put("S46", "season2.json")
