@@ -208,6 +208,22 @@ can't be read, `push` warns and sends the runs without it. Members who
 played on another day of the season are listed on a day they missed even
 without the member list.
 
+### A member's view
+
+`/raid member NAME` shows each member whose nickname contains NAME (up
+to three) in one season, the latest by default: their rank, attempts,
+damage and change, and every run with the boss, the damage and the team
+on the line below it, its characters in slot order. Below that comes
+what `/raid me` shows: the member's result on the final day of every
+stored season, with the number of seasons, their best rank and their
+average rank. The seasons are matched by openid, so a renamed member
+keeps their history, or by nickname. When everything does not fit in
+one Discord message, older seasons are left out first, then runs.
+
+The character names come from two public files of the website, which
+the bot reads once a day (the read token is never sent there). If they
+can't be read, the team shows the characters' ids (`#301001`).
+
 ### Damage per boss
 
 `/raid boss` shows how much damage each member does to one boss: their

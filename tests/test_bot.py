@@ -162,6 +162,66 @@ class EmbedTest(unittest.TestCase):
         self.assertEqual(text.count("```") % 2, 0)
         self.assertNotIn("``````", text)
 
+    def test_member_shows_each_run_s_team(self):
+        names = {301001: "Liter", 302001: "Crown", 303001: "Naga",
+                 304001: "Red Hood"}
+        built = embeds.member(wrapped(
+            [m for m in self.new if m.nickname == "Bob"], self.old),
+            names=names)
+        lines = self.plain(built).splitlines()
+        first = next(i for i, line in enumerate(lines) if "Boss 1" in line)
+        self.assertEqual(lines[first + 1],
+                         "  Liter, Crown, Naga, Red Hood, #305001")
+
+    def test_member_shows_the_history_like_me(self):
+        past = {"seasons": [
+            {"name": "2026-09", "ingested_at": "t", "members": brief(self.old)},
+            {"name": "2026-10", "ingested_at": "t",
+             "members": brief(self.new)}]}
+        bob = [m for m in self.new if m.nickname == "Bob"]
+        text = self.plain(embeds.member(wrapped(bob, self.old), past))
+        mine = self.plain(embeds.history(past, "Bob"))
+        self.assertIn("**History** (each season's final day) · **2 seasons** · best rank 1", text)
+        for line in mine.split("```ansi\n", 1)[1].splitlines()[:3]:
+            self.assertIn(line, text)
+
+    def test_history_follows_a_renamed_member_by_openid(self):
+        old = {"seasons": [{"name": "S1", "ingested_at": "t", "members": [
+            {"openid": "o2", "member": "OldBob", "days": {"1": {
+                "total": 5, "runs": [{"run": 1, "damage": 5,
+                                      "final_hit": False}]}}}]}]}
+        bob = [m for m in self.new if m.nickname == "Bob"]
+        text = self.plain(embeds.member(wrapped(bob), old))
+        self.assertIn("**1 seasons**", text)
+        self.assertRegex(text, r"S1\s+1\s+1/1")
+
+    def test_a_long_history_and_many_runs_stay_within_limits(self):
+        # three members whose six runs, teams and 40 seasons don't all fit
+        runs = [{"run": j % 3 + 1, "boss": "Gravedigger", "damage": 10**10,
+                 "final_hit": False,
+                 "squad": [{"slot": k, "tid": k} for k in range(1, 6)]}
+                for j in range(6)]
+        members = [{"openid": str(i), "member": f"Member{i}", "rank": i + 1,
+                    "total": 6 * 10**10, "level": 500, "previous": {},
+                    "days": {"1": {"total": 3 * 10**10, "runs": runs[:3]},
+                             "2": {"total": 3 * 10**10, "runs": runs[3:]}}}
+                   for i in range(3)]
+        data = {"season": "S47", "ingested_at": "2026-12-05 12:00:00",
+                "compared_with": None, "members": members}
+        past = {"seasons": [{"name": f"S{n}", "ingested_at": "t",
+                             "members": [{**m, "days": {"1": {
+                                 "total": 10**10, "runs": runs[:1]}}}
+                                 for m in members]}
+                            for n in range(40)]}
+        names = {k: "Snow White: Innocent" for k in range(1, 6)}
+        built = embeds.member(data, past, names)
+        self.assertEqual(len(built), 3)
+        self.assertLessEqual(sum(len(e) for e in built), 6000)
+        self.assertTrue(all(len(e.description) <= 4096 for e in built))
+        text = self.plain(built)
+        self.assertEqual(text.count("```") % 2, 0)
+        self.assertIn("more seasons", text)
+
     def test_member_card_without_runs(self):
         data = wrapped([], self.old)
         data["members"] = [{"openid": "~carol", "member": "Carol", "total": 0,
@@ -643,6 +703,86 @@ class BotTest(unittest.TestCase):
         with mock.patch.object(bot, "fetch",
                                mock.AsyncMock(side_effect=embeds.Empty("x"))):
             self.assertEqual(asyncio.run(bot.boss_names(interaction, "")), [])
+
+    def member(self, report, past, names=None):
+        interaction = mock.Mock(
+            response=mock.Mock(defer=mock.AsyncMock()),
+            followup=mock.Mock(send=mock.AsyncMock()))
+
+        async def fetch(path, **params):
+            answer = report if path == "/report" else past
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with mock.patch.object(bot, "fetch", fetch), \
+                mock.patch.object(bot, "character_names",
+                                  mock.AsyncMock(return_value=names or {})):
+            asyncio.run(bot.member.callback(interaction, name="bob"))
+        interaction.followup.send.assert_awaited_once()
+        return interaction.followup.send.await_args
+
+    def test_member_sends_runs_teams_and_history(self):
+        past = {"seasons": [{"name": "2026-10", "ingested_at": "t",
+                             "members": brief(self.new)}]}
+        bob = [m for m in self.new if m.nickname == "Bob"]
+        sent = self.member(wrapped(bob, self.old), past, {301001: "Liter"})
+        text = sent.kwargs["embeds"][0].description
+        self.assertIn("Liter, #302001", text)
+        self.assertIn("**History**", text)
+
+    def test_member_without_the_history_still_shows_the_runs(self):
+        bob = [m for m in self.new if m.nickname == "Bob"]
+        sent = self.member(wrapped(bob, self.old), embeds.Empty("down"))
+        text = sent.kwargs["embeds"][0].description
+        self.assertIn("Boss 1", text)
+        self.assertNotIn("History", text)
+
+    def test_member_reports_an_unknown_name(self):
+        sent = self.member(embeds.Empty("no seasons stored yet"), {})
+        self.assertEqual(sent.args[0], "no seasons stored yet")
+
+    def test_character_names_are_fetched_without_the_read_token(self):
+        files = {bot.characters.ID_MAP: [{"id": 1, "resource_id": 7}],
+                 bot.characters.NAME_LIST: [
+                     {"resource_id": 7, "name_localkey": {"name": "Rapi"}}]}
+        calls = []
+
+        class Session:
+            def __init__(self, **options):
+                calls.append(options)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            def get(self, url, **options):
+                self.url = url
+                return FakeResponse(
+                    body=json.dumps(files[url]).encode(),
+                    content_type="application/json")
+
+        bot._names.update(names={}, until=0.0)
+        with mock.patch.object(bot.aiohttp, "ClientSession", Session), \
+                mock.patch.object(bot.bot, "http_session", None):
+            found = asyncio.run(bot.character_names())
+            again = asyncio.run(bot.character_names())   # cached
+        self.assertEqual(found, {1: "Rapi"})
+        self.assertEqual(again, found)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all("headers" not in c for c in calls))
+        bot._names.update(names={}, until=0.0)
+
+    def test_character_names_keep_working_when_the_cdn_is_down(self):
+        bot._names.update(names={1: "Rapi"}, until=0.0)
+        with mock.patch.object(bot, "public_json", mock.AsyncMock(
+                side_effect=aiohttp.ClientConnectionError("down"))), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(asyncio.run(bot.character_names()),
+                             {1: "Rapi"})
+        self.assertGreater(bot._names["until"], 0)
+        bot._names.update(names={}, until=0.0)
 
     def test_image_style_falls_back_to_text_when_unreachable(self):
         interaction = self.show(

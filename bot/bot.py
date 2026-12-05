@@ -32,7 +32,7 @@ import aiohttp
 import discord
 from discord import app_commands
 
-from blablalink_union_raid import sheet
+from blablalink_union_raid import characters, sheet
 
 import embeds
 
@@ -302,12 +302,67 @@ async def boss(interaction: discord.Interaction, boss: str,
                card=lambda data: boss_card(data, boss, day), season=season)
 
 
-@raid.command(description="One member's runs")
+NAMES_FOR = 24 * 60 * 60       # seconds before the names are fetched again
+NAMES_RETRY = 10 * 60          # after a failed fetch
+NAMES_LIMIT = 8 * 1024 * 1024
+_names = {"names": {}, "until": 0.0}
+_names_lock = asyncio.Lock()
+
+
+async def public_json(url):
+    """A JSON file from the website's public resource CDN. A session of its
+    own: the raid server's session would send the read token."""
+    async with aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=10)) as session:
+        async with session.get(url, allow_redirects=False) as response:
+            if response.status != 200:
+                raise ValueError(f"HTTP {response.status}")
+            body = bytearray()
+            while chunk := await response.content.read(
+                    NAMES_LIMIT + 1 - len(body)):
+                body += chunk
+                if len(body) > NAMES_LIMIT:
+                    raise ValueError("too large")
+            return json.loads(bytes(body))
+
+
+async def character_names():
+    """{tid: name} of the game's characters, refreshed once a day; the last
+    names known (none at first) when the CDN can't be read."""
+    loop = asyncio.get_running_loop()
+    async with _names_lock:
+        if loop.time() >= _names["until"]:
+            try:
+                found = characters.names(
+                    await public_json(characters.ID_MAP),
+                    await public_json(characters.NAME_LIST))
+                if not found:
+                    raise ValueError("no character names")
+                _names.update(names=found, until=loop.time() + NAMES_FOR)
+            except (aiohttp.ClientError, asyncio.TimeoutError,
+                    ValueError, RecursionError) as exc:
+                print(f"character names: {exc}", file=sys.stderr)
+                _names["until"] = loop.time() + NAMES_RETRY
+        return _names["names"]
+
+
+@raid.command(description="One member's runs with their teams, and their "
+              "results over the seasons")
 @app_commands.autocomplete(season=season_names)
 async def member(interaction: discord.Interaction, name: str,
                  season: str | None = None):
-    await show(interaction, embeds.member, "/report", member=name,
-               season=season)
+    await interaction.response.defer(thinking=True)
+    try:
+        data = await fetch("/report", member=name, season=season)
+        try:
+            past = await fetch("/history")
+        except embeds.Empty:
+            past = None        # the runs alone, without the history
+        names = await character_names()
+        await interaction.followup.send(
+            embeds=embeds.member(data, past, names))
+    except embeds.Empty as exc:
+        await interaction.followup.send(f"{exc}", suppress_embeds=True)
 
 
 @raid.command(description="Rank changes between two seasons (default: last two)")

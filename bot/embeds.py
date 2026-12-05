@@ -10,7 +10,7 @@ import re
 
 import discord
 
-from blablalink_union_raid import sheet
+from blablalink_union_raid import characters, sheet
 from blablalink_union_raid.text import plain
 
 COLOUR = discord.Colour(0xF2A900)
@@ -199,28 +199,30 @@ HISTORY_LEFT = {0, 4, 5}
 SEASONS_SHOWN = 12
 
 
-def history(data, name):
-    """One member's final-day result in each season, newest first.
-
-    The member is found by name, ignoring case; the rank is the one the
-    season sheet shows for the season's last day, and the change is against
-    the season stored just before.
-    """
+def named(name):
+    """A test for history entries: the member with that name, ignoring case
+    and surrounding spaces."""
     wanted = name.strip().casefold()
-    results, before, taken_part = [], None, False
+    return lambda m: m["member"].strip().casefold() == wanted
+
+
+def season_results(data, wanted):
+    """A member's final-day result in each stored season they appear in,
+    oldest first; `wanted` tells their history entries apart.
+
+    The rank is the one the season sheet shows for the season's last day,
+    and the change is against the season stored just before.
+    """
+    results, before = [], None
     for season in data["seasons"]:
         members = season["members"]
         number = last_day(members)
         played, full = day_ranking(members, number) if number else ([], 0)
-        found = [m for m in members
-                 if m["member"].strip().casefold() == wanted]
-        in_season = bool(found)
+        found = [m for m in members if wanted(m)]
         own = next((m["remark"] for m in found if m.get("remark")), None)
-        taken_part = taken_part or in_season
         hit = next(((rank, entry, m.get("remark")) for rank, m, entry
-                    in sheet._ranked(played, full)
-                    if m["member"].strip().casefold() == wanted), None)
-        if in_season:
+                    in sheet._ranked(played, full) if wanted(m)), None)
+        if found:
             attempts, _ = counts(hit[1]) if hit else (0, 0)
             results.append({
                 "season": season["name"], "full": full,
@@ -231,15 +233,14 @@ def history(data, name):
                 if hit else (own, "yellow") if own else ("No runs", "red"),
                 "before": before})
         before = hit[0] if hit else None
-    if not taken_part:
-        raise Empty(f"No Union Raid member named {plain(name.strip())!r} "
-                    "found. Set your server nickname to your in-game name "
-                    "and try again.")
+    return results
+
+
+def history_table(results):
+    """(intro, rows newest first) of a member's season results."""
     rows = []
     for r in reversed(results):
-        if r["rank"] is None:
-            sign, colour = "-", "grey"
-        elif r["before"] is None:
+        if r["rank"] is None or r["before"] is None:
             sign, colour = "-", "grey"
         else:
             sign, colour = change(r["before"], r["rank"])
@@ -257,6 +258,18 @@ def history(data, name):
         intro += (f" · best rank {best['rank']} "
                   f"({embed_text(best['season'], 64)}) "
                   f"· average {average:.1f}")
+    return intro, rows
+
+
+def history(data, name):
+    """One member's final-day result in each season, newest first, found
+    by name, ignoring case."""
+    results = season_results(data, named(name))
+    if not results:
+        raise Empty(f"No Union Raid member named {plain(name.strip())!r} "
+                    "found. Set your server nickname to your in-game name "
+                    "and try again.")
+    intro, rows = history_table(results)
     return grid(f"{clip(name.strip(), 32)} · Union Raid history", intro + "\n",
                 HISTORY, HISTORY_LEFT, rows[:SEASONS_SHOWN],
                 "Rank on each season's final day · matched on your nickname")
@@ -265,9 +278,42 @@ def history(data, name):
 RUNS = ["Day", "Run", "Boss", "Dmg (M)", "Remark"]
 RUNS_LEFT = {2, 4}
 MAX_RUNS = 30
+TEAM_CHARS = 120
+FEW_SEASONS = 4     # history rows kept before runs are dropped to fit
 
 
-def member(data):
+def team_line(squad, names):
+    """A run's squad as one indented line of names, '' without a squad."""
+    found = characters.team(squad or [], names or {})
+    text = clean(", ".join(found)).replace("`", "'")
+    if len(text) > TEAM_CHARS:
+        text = text[:TEAM_CHARS - 1] + "…"
+    return f"  {text}" if text else ""
+
+
+def runs_block(rows, teams):
+    """The runs table with each run's team on the line below it."""
+    head, body = table_lines(RUNS, RUNS_LEFT, rows)
+    lines = [head]
+    for line, team in zip(body, teams):
+        lines.append(line)
+        if team:
+            lines.append(team)
+    return "```ansi\n" + "\n".join(lines) + "\n```"
+
+
+def owner(m):
+    """A test for history entries: this member, by openid or name."""
+    name = m["member"].strip().casefold()
+    return lambda e: e["openid"] == m["openid"] \
+        or e["member"].strip().casefold() == name
+
+
+def member(data, past=None, names=None):
+    """Up to three matching members: their runs in the season with the team
+    of each run, and their result in every stored season (`past`, the
+    /history JSON) as `/raid me` shows it. `names` maps a character tid to
+    its name."""
     members = data["members"]
     if not members:
         raise Empty("No member matches that name.")
@@ -296,30 +342,55 @@ def member(data):
         summary = block(SHEET, SHEET_LEFT, [(
             [rank, clip(m["member"]), attempts, m["total"] // 10**6, sign,
              note], [None, None, None, None, colour, tint])])
+        runs = [r for entry in m["days"].values() for r in entry["runs"]]
         rows = [([day, r["run"], clip(r["boss"], 18), r["damage"] // 10**6,
                   "Finisher" if r["final_hit"] else ""],
                  [None, None, None, None, "blue" if r["final_hit"] else None])
                 for day, entry in m["days"].items() for r in entry["runs"]]
+        teams = [team_line(r.get("squad"), names) for r in runs]
+        intro, seasons = history_table(season_results(past, owner(m))) \
+            if past else ("", [])
         title = embed_text(f"{m['member']} · {data['season']}", TITLE_LIMIT)
         remaining = total_budget - sum(len(e) for e in result)
         allowed = min(DESC_LIMIT, remaining - len(title))
         if allowed <= 0:
             break
-        shown = min(len(rows), MAX_RUNS)
-        while True:
-            text = f"Lv {m['level']}\n" if m.get("level") else ""
-            text += summary
+
+        def text(shown, kept):
+            out = f"Lv {m['level']}\n" if m.get("level") else ""
+            out += summary
             if rows and shown:
-                text += "\n" + block(RUNS, RUNS_LEFT, rows[:shown])
-            hidden = len(rows) - shown
-            if hidden:
-                text += f"\n…and {hidden} more runs"
-            if len(text) <= allowed or shown == 0:
+                out += "\n" + runs_block(rows[:shown], teams[:shown])
+            if len(rows) > shown:
+                out += f"\n…and {len(rows) - shown} more runs"
+            if seasons:
+                out += f"\n**History** (each season's final day) · {intro}"
+                if kept:
+                    out += "\n" + block(HISTORY, HISTORY_LEFT,
+                                        seasons[:kept])
+                if len(seasons) > kept:
+                    out += f"\n…and {len(seasons) - kept} more seasons"
+            return out
+
+        # Cut the history down to a few seasons, then the runs, then the
+        # rest of the history, until the member fits.
+        shown = min(len(rows), MAX_RUNS)
+        kept = min(len(seasons), SEASONS_SHOWN)
+        while True:
+            description = text(shown, kept)
+            if len(description) <= allowed:
                 break
-            shown -= 1
-        if len(text) > allowed:
+            if kept > FEW_SEASONS:
+                kept -= 1
+            elif shown:
+                shown -= 1
+            elif kept:
+                kept -= 1
+            else:
+                break
+        if len(description) > allowed:
             break
-        result.append(discord.Embed(title=title, description=text,
+        result.append(discord.Embed(title=title, description=description,
                                     colour=COLOUR))
     if not result:
         raise Empty("No member fits in one message.")
