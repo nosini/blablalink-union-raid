@@ -170,7 +170,8 @@ PC: push --PUT, write token--> Traefik --> api (SQLite) <--GET, read token-- bot
   `RAID_READ_TOKEN` (reading only).
 - `bot/bot.py` is the Discord bot (`Dockerfile.bot`). It connects out to
   Discord, so it needs no port. Slash commands: `/raid seasons`,
-  `/raid season`, `/raid day`, `/raid member`, `/raid compare`, `/raid me`.
+  `/raid season`, `/raid day`, `/raid boss`, `/raid member`,
+  `/raid compare`, `/raid me`.
 - `deploy/compose.yaml` runs both behind Traefik (`raid.${DOMAIN}.${TLD}`).
   Supply `DOMAIN`, `TLD`, `RAID_WRITE_TOKEN`, `RAID_READ_TOKEN` and
   `DISCORD_TOKEN` as environment inputs; generate the tokens with
@@ -206,6 +207,21 @@ finished season read with the past-season request) keeps it. When the list
 can't be read, `push` warns and sends the runs without it. Members who
 played on another day of the season are listed on a day they missed even
 without the member list.
+
+### Damage per boss
+
+`/raid boss` shows how much damage each member does to one boss: their
+hits on it, the average damage per hit, their best hit and their total,
+ranked by the average. The boss is picked from the season's bosses (the
+name, or a part only one boss's name contains); `season` defaults to the
+latest one. Normal and hard mode do very different damage, so the sheet
+covers one day: the last day the boss was fought, or the one given with
+`day`. The footer names the other days it was fought on.
+
+A hit that finished off the boss stops when the boss's health runs out, so
+the average leaves it out; such hits show their count in blue. A member
+whose only hits on the boss were finishing hits gets the average of those,
+in grey. Best and Total count every hit.
 
 ### Remarks
 
@@ -278,8 +294,9 @@ the bot sends:
   its links, so a new push shows fresh data despite Discord's
   ~30-minute preview cache.
 
-Only `/raid day`, `/raid season` and `/raid compare` send cards; the
-member views stay coloured text, which wraps fine for one member. Image
+Only `/raid day`, `/raid season`, `/raid boss` and `/raid compare` send
+cards; the member views stay coloured text, which wraps fine for one
+member. Image
 and page come from the server's card routes, which answer the read token
 (and anyone with `RAID_PUBLIC_CARD=1`):
 
@@ -287,6 +304,7 @@ and page come from the server's card routes, which answer the read token
   tags describe the sheet; a component-embed payload in it shows the
   image in one preview.
 - `GET /card.png?season=&day=`: the whole sheet as one image.
+- `?season=&boss=&day=` on either route: the damage per boss sheet.
 
 Drawing the image needs Pillow and a font; `Dockerfile.server` installs
 both, and `pip install ".[card]"` brings the Pillow part elsewhere.

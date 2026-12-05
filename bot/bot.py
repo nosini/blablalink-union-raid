@@ -5,7 +5,8 @@
 Needs DISCORD_TOKEN, RAID_URL and RAID_READ_TOKEN. It connects out to Discord,
 so it needs no open port.
 
-RAID_STYLE picks what `/raid day`, `/raid season` and `/raid compare` send:
+RAID_STYLE picks what `/raid day`, `/raid season`, `/raid boss` and
+`/raid compare` send:
 
 - `ansi` (the default): the table as coloured text.
 - `image`: the sheet as one PNG image attached to the message, which fits a
@@ -269,6 +270,36 @@ async def day(interaction: discord.Interaction, day: int,
                table=lambda data: sheet.day(data, day),
                card=lambda data: {"season": data["season"], "day": day},
                season=season)
+
+
+async def boss_names(interaction, current):
+    """The bosses of the season the command names (default: latest)."""
+    season = getattr(interaction.namespace, "season", None)
+    try:
+        found = await fetch("/report", timeout=2, season=season or None)
+        names = sheet.boss_days(found["members"])
+    except Exception:
+        return []
+    return [app_commands.Choice(name=n[:100], value=n[:100])
+            for n in sorted(names, key=str.casefold)
+            if current.casefold() in n.casefold()][:25]
+
+
+def boss_card(data, name, number):
+    """The card query of a boss sheet, with the boss and day it shows."""
+    found = sheet.find_boss(data["members"], name, data["season"])
+    number = number or sheet.boss_days(data["members"])[found][-1]
+    return {"season": data["season"], "boss": found, "day": number}
+
+
+@raid.command(description="Each member's damage per hit on one boss "
+              "(default: its last day in the latest season)")
+@app_commands.autocomplete(boss=boss_names, season=season_names)
+async def boss(interaction: discord.Interaction, boss: str,
+               season: str | None = None, day: int | None = None):
+    await show(interaction, lambda data: embeds.boss(data, boss, day),
+               "/report", table=lambda data: sheet.boss(data, boss, day),
+               card=lambda data: boss_card(data, boss, day), season=season)
 
 
 @raid.command(description="One member's runs")

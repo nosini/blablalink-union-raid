@@ -565,8 +565,10 @@ def make_handler(store, lock, write_token, read_token):
             a token: set RAID_PUBLIC_CARD=1 for that (anyone with the link
             can then read the raid data, member names included).
 
-            `?from=&to=` compares two seasons, anything else is the report
-            (`?season=&day=`, the last day without `day`); `v` is ignored
+            `?from=&to=` compares two seasons, `?season=&boss=&day=` is
+            each member's damage on one boss (see `sheet.boss`), anything
+            else is the report (`?season=&day=`, the last day without
+            `day`); `v` is ignored
             here, but kept in the links so a new push makes Discord's
             30-minute cache fetch fresh data.
             """
@@ -584,7 +586,8 @@ def make_handler(store, lock, write_token, read_token):
                 else:
                     if day < 1:
                         return self.reply(400, "day must be at least 1\n")
-            params = {k: query[k] for k in ("v", "season", "day", "from", "to")
+            params = {k: query[k] for k in ("v", "season", "day", "from", "to",
+                                            "boss")
                       if k in query}
             if len(params.get("v", "")) > 32:
                 del params["v"]
@@ -598,10 +601,16 @@ def make_handler(store, lock, write_token, read_token):
                         # report, it drops every other day, and the
                         # change column has no day before to compare with.
                         report = {k: v for k, v in params.items()
-                                  if k != "day"}
+                                  if k not in ("day", "boss")}
                         data = json.loads(self.read_json("/report", report))
-                        table = sheet.day(data, int(params["day"])) \
-                            if "day" in params else sheet.season(data)
+                        number = int(params["day"]) if "day" in params \
+                            else None
+                        if "boss" in params:
+                            table = sheet.boss(data, params["boss"], number)
+                        elif number is not None:
+                            table = sheet.day(data, number)
+                        else:
+                            table = sheet.season(data)
             except (HistoryError, ValueError) as exc:
                 print(exc, file=sys.stderr)
                 return self.reply(404, "not found\n")

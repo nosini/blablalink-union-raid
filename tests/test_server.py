@@ -506,6 +506,20 @@ class ServerTest(unittest.TestCase):
         if Image:
             self.assertEqual(status, 200)
 
+    def test_the_boss_card(self):
+        self.two_seasons()
+        page = self.call("GET", "/card?season=2026-09&boss=boss%201",
+                         "r-token")[1]
+        self.assertIn('content="Union Raid · 2026-09 · day 2 · Boss 1"',
+                      page)
+        page = self.call("GET", "/card?season=2026-09&boss=Boss%204&day=1",
+                         "r-token")[1]
+        self.assertIn('content="Union Raid · 2026-09 · day 1 · Boss 4"',
+                      page)
+        for path in ("/card?boss=nobody", "/card?boss=Boss%201&day=9",
+                     "/card?boss=Boss%201&day=x", "/card.png?boss=nobody"):
+            self.assertEqual(self.call("GET", path, "r-token")[0], 404, path)
+
     def test_the_day_card_compares_with_the_day_before(self):
         """`day` goes to sheet.day only, or the report loses the other
         days and the change column has nothing to compare with."""

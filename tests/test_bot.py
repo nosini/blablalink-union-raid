@@ -611,6 +611,39 @@ class BotTest(unittest.TestCase):
         self.assertEqual(interaction.followup.send.await_args.args[0],
                          "No runs on day 99 of 2026-10.")
 
+    def test_a_boss_link_names_the_boss_and_its_day(self):
+        data = wrapped(self.new, self.old)
+        interaction = self.show(
+            data, build=lambda d: embeds.boss(d, "boss 1", None),
+            table=lambda d: sheet.boss(d, "boss 1", None),
+            card=lambda d: bot.boss_card(d, "boss 1", None))
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(
+            interaction.followup.send.await_args.args[0]).query)
+        self.assertEqual(query["boss"], ["Boss 1"])
+        self.assertEqual(query["day"], ["2"])
+        self.assertEqual(query["season"], ["2026-10"])
+
+    def test_an_unknown_boss_posts_no_link(self):
+        interaction = self.show(
+            wrapped(self.new, self.old),
+            build=lambda d: embeds.boss(d, "nobody", None),
+            table=lambda d: sheet.boss(d, "nobody", None),
+            card=lambda d: bot.boss_card(d, "nobody", None))
+        self.assertTrue(interaction.followup.send.await_args.args[0]
+                        .startswith("No boss named 'nobody' in 2026-10."))
+
+    def test_boss_names_come_from_the_chosen_season(self):
+        interaction = mock.Mock(namespace=mock.Mock(season="2026-09"))
+        fetch = mock.AsyncMock(return_value=wrapped(self.old))
+        with mock.patch.object(bot, "fetch", fetch):
+            choices = asyncio.run(bot.boss_names(interaction, "boss"))
+        self.assertEqual([c.value for c in choices],
+                         ["Boss 1", "Boss 2", "Boss 3", "Boss 4"])
+        self.assertEqual(fetch.await_args.kwargs["season"], "2026-09")
+        with mock.patch.object(bot, "fetch",
+                               mock.AsyncMock(side_effect=embeds.Empty("x"))):
+            self.assertEqual(asyncio.run(bot.boss_names(interaction, "")), [])
+
     def test_image_style_falls_back_to_text_when_unreachable(self):
         interaction = self.show(
             wrapped(self.new, self.old), style="image", table=sheet.season,

@@ -16,6 +16,8 @@ line; the plain-text renderers drop the markup.
 
 from dataclasses import dataclass, field
 
+from .text import plain
+
 
 class Empty(ValueError):
     """Nothing to show; the message is for the user."""
@@ -210,6 +212,97 @@ def season(data):
     before = ranks(data["previous_members"], number) if previous else None
     return _day_sheet(data, number, before,
                      f"{previous} day {number}" if before else "")
+
+
+BOSS = ["#", "IGN", "Hits", "Avg (M)", "Best (M)", "Total (M)"]
+BOSS_LEFT = {1}
+
+
+def boss_days(members):
+    """{boss name: sorted days it was fought on} of a season's report JSON."""
+    found = {}
+    for m in members:
+        for number, entry in m["days"].items():
+            for r in entry["runs"]:
+                if r.get("boss"):
+                    found.setdefault(r["boss"], set()).add(int(number))
+    return {name: sorted(numbers) for name, numbers in found.items()}
+
+
+def find_boss(members, wanted, season=""):
+    """The boss name `wanted` means: the name itself, ignoring case, or a
+    part that only one boss's name contains."""
+    names = sorted(boss_days(members), key=str.casefold)
+    key = wanted.strip().casefold()
+    exact = [n for n in names if n.casefold() == key]
+    if exact:
+        return exact[0]
+    partial = [n for n in names if key and key in n.casefold()]
+    if len(partial) == 1:
+        return partial[0]
+    where = f" in {season}" if season else ""
+    if not names:
+        raise Empty(f"No boss was fought{where}.")
+    listed = ", ".join(plain(n) for n in (partial or names))
+    if partial:
+        raise Empty(f"{plain(wanted.strip())!r} matches several bosses"
+                    f"{where}: {listed}.")
+    raise Empty(f"No boss named {plain(wanted.strip())!r}{where}. "
+                f"Bosses: {listed}.")
+
+
+def boss(data, wanted, number=None):
+    """Each member's damage per hit on one boss on one day.
+
+    Without `number`, the last day the boss was fought: normal and hard
+    mode do very different damage, so days are never mixed. The average
+    leaves out hits that finished off the boss, since those end when the
+    boss's health runs out; a member with only finishing hits gets the
+    average of those, in grey. Best and Total count every hit.
+    """
+    name = find_boss(data["members"], wanted, data["season"])
+    fought = boss_days(data["members"])[name]
+    if number is None:
+        number = fought[-1]
+    if number not in fought:
+        raise Empty(f"No hits on {plain(name)} on day {number} of "
+                    f"{data['season']}; it was fought on day "
+                    + ", ".join(map(str, fought)) + ".")
+    played = []
+    for m in data["members"]:
+        entry = m["days"].get(str(number))
+        hits = [r for r in entry["runs"] if r.get("boss") == name] \
+            if entry else []
+        if not hits:
+            continue
+        damage = [r["damage"] for r in hits]
+        normal = [r["damage"] for r in hits if not r["final_hit"]]
+        basis = normal or damage
+        played.append((m, hits, sum(basis) // len(basis), max(damage),
+                       sum(damage), not normal))
+    played.sort(key=lambda p: (-p[2], -p[4], p[0]["member"], p[0]["openid"]))
+    rows, rank, previous = [], 0, None
+    for position, (m, hits, average, best, total, only_final) \
+            in enumerate(played, 1):
+        if average != previous:
+            rank = position
+        previous = average
+        finishers = sum(1 for r in hits if r["final_hit"])
+        rows.append(([rank, m["member"], len(hits), average // 10**6,
+                      best // 10**6, total // 10**6],
+                     [None, None, "blue" if finishers else None,
+                      "grey" if only_final else None, None, None]))
+    total = sum(p[4] for p in played)
+    count = sum(len(p[1]) for p in played)
+    intro = (f"**Boss total** {short(total)} · {len(played)} members · "
+             f"{count} hits")
+    footer = (f"Updated {data['ingested_at']} · Avg leaves out finishing "
+              "hits (Hits in blue)")
+    others = [d for d in fought if d != number]
+    if others:
+        footer += " · also fought on day " + ", ".join(map(str, others))
+    return Sheet(f"Union Raid · {data['season']} · day {number} · {name}",
+                 intro, BOSS, BOSS_LEFT, rows, footer)
 
 
 def compare(data):

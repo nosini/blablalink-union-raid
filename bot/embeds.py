@@ -189,6 +189,11 @@ def season(data):
     return _grid(sheet.season(data))
 
 
+def boss(data, name, number=None):
+    """Each member's damage per hit on one boss."""
+    return _grid(sheet.boss(data, name, number))
+
+
 HISTORY = ["Season", "#", "Att", "Dmg (M)", "Chg", "Remark"]
 HISTORY_LEFT = {0, 4, 5}
 SEASONS_SHOWN = 12
