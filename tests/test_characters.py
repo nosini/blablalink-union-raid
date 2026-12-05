@@ -49,6 +49,13 @@ class NamesTest(unittest.TestCase):
             [{"resource_id": 1, "name_localkey": {"name": "x" * 500}}])
         self.assertEqual(len(found[1]), characters.NAME_CHARS)
 
+    def test_names_are_plain_text(self):
+        found = characters.names(
+            [{"id": 1, "resource_id": 1}, {"id": 2, "resource_id": 2}],
+            [{"resource_id": 1, "name_localkey": {"name": "Ra\u202epi\n x"}},
+             {"resource_id": 2, "name_localkey": {"name": "\u200b\x1b"}}])
+        self.assertEqual(found, {1: "Rapi x"})
+
     def test_a_team_is_in_slot_order(self):
         known = characters.names(ID_MAP, NAME_LIST)
         squad = [{"slot": 2, "tid": 220101}, {"slot": 1, "tid": 110201},

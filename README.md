@@ -217,7 +217,8 @@ on the line below it, its characters in slot order. Below that comes
 what `/raid me` shows: the member's result on the final day of every
 stored season, with the number of seasons, their best rank and their
 average rank. The seasons are matched by openid, so a renamed member
-keeps their history, or by nickname. When everything does not fit in
+keeps their history; a season without that openid is matched by
+nickname, if only one member has it. When everything does not fit in
 one Discord message, older seasons are left out first, then runs.
 
 The character names come from two public files of the website, which

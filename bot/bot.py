@@ -288,7 +288,8 @@ async def boss_names(interaction, current):
 def boss_card(data, name, number):
     """The card query of a boss sheet, with the boss and day it shows."""
     found = sheet.find_boss(data["members"], name, data["season"])
-    number = number or sheet.boss_days(data["members"])[found][-1]
+    if number is None:
+        number = sheet.boss_days(data["members"])[found][-1]
     return {"season": data["season"], "boss": found, "day": number}
 
 
@@ -309,21 +310,20 @@ _names = {"names": {}, "until": 0.0}
 _names_lock = asyncio.Lock()
 
 
-async def public_json(url):
-    """A JSON file from the website's public resource CDN. A session of its
-    own: the raid server's session would send the read token."""
-    async with aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=10)) as session:
-        async with session.get(url, allow_redirects=False) as response:
-            if response.status != 200:
-                raise ValueError(f"HTTP {response.status}")
-            body = bytearray()
-            while chunk := await response.content.read(
-                    NAMES_LIMIT + 1 - len(body)):
-                body += chunk
-                if len(body) > NAMES_LIMIT:
-                    raise ValueError("too large")
-            return json.loads(bytes(body))
+async def public_json(session, url):
+    """A JSON file from the website's public resource CDN."""
+    async with session.get(url, allow_redirects=False) as response:
+        if response.status != 200:
+            raise ValueError(f"HTTP {response.status}")
+        if response.content_length and response.content_length > NAMES_LIMIT:
+            raise ValueError("too large")
+        body = bytearray()
+        while chunk := await response.content.read(
+                NAMES_LIMIT + 1 - len(body)):
+            body += chunk
+            if len(body) > NAMES_LIMIT:
+                raise ValueError("too large")
+        return json.loads(bytes(body))
 
 
 async def character_names():
@@ -333,9 +333,12 @@ async def character_names():
     async with _names_lock:
         if loop.time() >= _names["until"]:
             try:
-                found = characters.names(
-                    await public_json(characters.ID_MAP),
-                    await public_json(characters.NAME_LIST))
+                # a session of its own: the raid server's sends the read token
+                async with aiohttp.ClientSession(
+                        timeout=aiohttp.ClientTimeout(total=10)) as session:
+                    found = characters.names(
+                        await public_json(session, characters.ID_MAP),
+                        await public_json(session, characters.NAME_LIST))
                 if not found:
                     raise ValueError("no character names")
                 _names.update(names=found, until=loop.time() + NAMES_FOR)
@@ -354,11 +357,14 @@ async def member(interaction: discord.Interaction, name: str,
     await interaction.response.defer(thinking=True)
     try:
         data = await fetch("/report", member=name, season=season)
+        if not data["members"]:
+            raise embeds.Empty("No member matches that name.")
         try:
             past = await fetch("/history")
         except embeds.Empty:
             past = None        # the runs alone, without the history
-        names = await character_names()
+        names = await character_names() \
+            if any(m["days"] for m in data["members"][:3]) else {}
         await interaction.followup.send(
             embeds=embeds.member(data, past, names))
     except embeds.Empty as exc:

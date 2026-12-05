@@ -12,6 +12,8 @@ hashes with `resource_url`.
 
 import hashlib
 
+from .text import plain
+
 CDN = "https://sg-tools-cdn.blablalink.com"
 # Seeds of the site's getDjb2Mod for each directory level of a path.
 PRIMES = (224737, 1000639, 2654435761, 2654435769, 1000621, 4294967291)
@@ -75,8 +77,10 @@ def names(id_map, name_list):
         resource = _number(entry.get("resource_id"))
         local = entry.get("name_localkey")
         name = local.get("name") if isinstance(local, dict) else None
-        if resource is not None and isinstance(name, str) and name.strip():
-            by_resource.setdefault(resource, name.strip()[:NAME_CHARS])
+        name = " ".join(plain(name).split())[:NAME_CHARS].strip() \
+            if isinstance(name, str) else ""
+        if resource is not None and name:
+            by_resource.setdefault(resource, name)
     found = {}
     for entry in (id_map if isinstance(id_map, list) else [])[:MAX_ENTRIES]:
         if not isinstance(entry, dict):

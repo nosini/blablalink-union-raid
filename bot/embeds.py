@@ -199,29 +199,58 @@ HISTORY_LEFT = {0, 4, 5}
 SEASONS_SHOWN = 12
 
 
+def _key(name):
+    return name.strip().casefold()
+
+
 def named(name):
-    """A test for history entries: the member with that name, ignoring case
-    and surrounding spaces."""
-    wanted = name.strip().casefold()
-    return lambda m: m["member"].strip().casefold() == wanted
+    """A season's history entries of the member with that name, ignoring
+    case and surrounding spaces."""
+    wanted = _key(name)
+    return lambda members: [m for m in members if _key(m["member"]) == wanted]
 
 
-def season_results(data, wanted):
+def _same_id(one, other):
+    """Two openids of one member: a member list id is the last part of the
+    openid. Made-up keys (`~…`) of members without runs match exactly."""
+    if one.startswith("~") or other.startswith("~"):
+        return one == other
+    return one.split("-")[-1] == other.split("-")[-1]
+
+
+def owner(m):
+    """A season's history entries of member `m`: by openid, or in a season
+    without it by nickname, when only one member has that nickname."""
+    def pick(members):
+        found = [e for e in members if _same_id(e["openid"], m["openid"])]
+        if found:
+            return found
+        found = [e for e in members if _key(e["member"]) == _key(m["member"])]
+        return found if len(found) == 1 else []
+    return pick
+
+
+def season_results(data, pick):
     """A member's final-day result in each stored season they appear in,
-    oldest first; `wanted` tells their history entries apart.
+    oldest first; `pick` finds their entries among a season's members.
 
     The rank is the one the season sheet shows for the season's last day,
-    and the change is against the season stored just before.
+    and the change is against the season stored just before. As on the
+    sheet, the leader's own remark of a member without runs shows on day 2
+    only.
     """
     results, before = [], None
     for season in data["seasons"]:
         members = season["members"]
         number = last_day(members)
         played, full = day_ranking(members, number) if number else ([], 0)
-        found = [m for m in members if wanted(m)]
+        found = pick(members)
+        mine = {id(m) for m in found}
         own = next((m["remark"] for m in found if m.get("remark")), None)
+        if number != sheet.HARD_DAY:
+            own = None
         hit = next(((rank, entry, m.get("remark")) for rank, m, entry
-                    in sheet._ranked(played, full) if wanted(m)), None)
+                    in sheet._ranked(played, full) if id(m) in mine), None)
         if found:
             attempts, _ = counts(hit[1]) if hit else (0, 0)
             results.append({
@@ -302,13 +331,6 @@ def runs_block(rows, teams):
     return "```ansi\n" + "\n".join(lines) + "\n```"
 
 
-def owner(m):
-    """A test for history entries: this member, by openid or name."""
-    name = m["member"].strip().casefold()
-    return lambda e: e["openid"] == m["openid"] \
-        or e["member"].strip().casefold() == name
-
-
 def member(data, past=None, names=None):
     """Up to three matching members: their runs in the season with the team
     of each run, and their result in every stored season (`past`, the
@@ -336,9 +358,15 @@ def member(data, past=None, names=None):
         else:
             sign, colour = "-", "grey"
         attempts, finishers = counts(m)
-        note, tint = (f"Finisher x{finishers}", "blue") if finishers \
-            else (m.get("remark", ""), "yellow") if not m["days"] \
-            else ("", None)
+        if finishers:
+            note, tint = f"Finisher x{finishers}", "blue"
+        elif m["days"]:
+            note, tint = "", None
+        elif m.get("remark") and data.get("last_day") == sheet.HARD_DAY:
+            # as on the sheet: the leader's own remark is for day 2
+            note, tint = m["remark"], "yellow"
+        else:
+            note, tint = "No runs", "red"
         summary = block(SHEET, SHEET_LEFT, [(
             [rank, clip(m["member"]), attempts, m["total"] // 10**6, sign,
              note], [None, None, None, None, colour, tint])])

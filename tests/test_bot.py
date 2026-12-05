@@ -17,6 +17,7 @@ from unittest import mock
 from blablalink_union_raid import compare, report, sheet
 from blablalink_union_raid.cli import load
 from blablalink_union_raid.model import parse
+from blablalink_union_raid import server
 from blablalink_union_raid.server import brief
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "bot"))
@@ -195,6 +196,52 @@ class EmbedTest(unittest.TestCase):
         self.assertIn("**1 seasons**", text)
         self.assertRegex(text, r"S1\s+1\s+1/1")
 
+    def history_of(self, me, *seasons):
+        """The history rows /raid member shows for `me`; each season is a
+        list of (openid, nickname, damage on the season's last day 1)."""
+        past = {"seasons": [{"name": f"S{n}", "ingested_at": "t",
+                             "members": [
+                                 {"openid": o, "member": name, "days": {"1": {
+                                     "total": d, "runs": [{
+                                         "run": 1, "damage": d,
+                                         "final_hit": False}]}}}
+                                 for o, name, d in season]}
+                            for n, season in enumerate(seasons, 1)]}
+        return embeds.season_results(past, embeds.owner(me))
+
+    def test_history_prefers_the_member_s_own_openid(self):
+        # two members called Alice: each keeps their own results
+        me = {"openid": "29080-2", "member": "Alice"}
+        got = self.history_of(me, [("29080-1", "Alice", 9),
+                                   ("29080-2", "Alice", 5)])
+        self.assertEqual([(r["rank"], r["damage"]) for r in got], [(2, 5)])
+
+    def test_history_does_not_take_a_renamed_member_s_old_name(self):
+        # Bob was called Alice; the Alice now is someone else
+        me = {"openid": "29080-1", "member": "Alice"}
+        got = self.history_of(me, [("29080-2", "Alice", 9),
+                                   ("29080-1", "Bob", 5)])
+        self.assertEqual([r["damage"] for r in got], [5])
+
+    def test_history_joins_member_list_and_played_seasons(self):
+        me = {"openid": "29080-90001", "member": "Zed"}
+        past = {"seasons": [
+            {"name": "S1", "ingested_at": "t", "members": [
+                {"openid": "o1", "member": "Amy", "days": {"1": {
+                    "total": 1, "runs": [{"run": 1, "damage": 1,
+                                          "final_hit": False}]}}},
+                {"openid": "90001", "member": "Zedd", "days": {}}]}]}
+        got = embeds.season_results(past, embeds.owner(me))
+        self.assertEqual([r["remark"] for r in got], [("No runs", "red")])
+
+    def test_history_falls_back_to_a_unique_nickname(self):
+        me = {"openid": "~zed", "member": "Zed"}
+        got = self.history_of(me, [("29080-3", "Zed", 4)])
+        self.assertEqual([r["damage"] for r in got], [4])
+        got = self.history_of(me, [("29080-3", "Zed", 4),
+                                   ("29080-4", "zed", 3)])
+        self.assertEqual(got, [])
+
     def test_a_long_history_and_many_runs_stay_within_limits(self):
         # three members whose six runs, teams and 40 seasons don't all fit
         runs = [{"run": j % 3 + 1, "boss": "Gravedigger", "damage": 10**10,
@@ -227,9 +274,18 @@ class EmbedTest(unittest.TestCase):
         data["members"] = [{"openid": "~carol", "member": "Carol", "total": 0,
                             "level": 0, "days": {}, "rank": None,
                             "remark": "On holiday"}]
+        data["last_day"] = 2
         text = self.plain(embeds.member(data))
         self.assertRegex(text, r"-\s+Carol\s+0\s+0\s+-\s+On holiday")
         self.assertNotIn("New!", text)
+        # the leader's own remark is for day 2, as on the sheet
+        data["last_day"] = 1
+        text = self.plain(embeds.member(data))
+        self.assertRegex(text, r"-\s+Carol\s+0\s+0\s+-\s+No runs")
+        del data["members"][0]["remark"]
+        data["last_day"] = 2
+        text = self.plain(embeds.member(data))
+        self.assertRegex(text, r"-\s+Carol\s+0\s+0\s+-\s+No runs")
 
     def test_member_shows_at_most_three(self):
         data = wrapped(self.new)
@@ -485,6 +541,18 @@ class HistoryTest(unittest.TestCase):
         self.assertRegex(self.plain(embeds.history(self.data, "carol")),
                          r"S46\s+-\s+0/1\s+0\s+-\s+On holiday")
 
+    def test_an_own_remark_waits_for_day_2(self):
+        # a season still on day 1: no remark of the leader's yet
+        self.data["seasons"].append({"name": "S47", "ingested_at": "t",
+                                     "members": [
+            {"openid": "o1", "member": "Alice", "days": {"1": {
+                "total": 1, "runs": [{"run": 1, "damage": 1,
+                                      "final_hit": False}]}}},
+            {"openid": "~carol", "member": "Carol", "days": {},
+             "remark": "On holiday"}]})
+        self.assertRegex(self.plain(embeds.history(self.data, "carol")),
+                         r"S47\s+-\s+0/1\s+0\s+-\s+No runs")
+
     def test_unknown_name_explains_what_to_do(self):
         with self.assertRaises(embeds.Empty) as raised:
             embeds.history(self.data, "Nobody")
@@ -659,7 +727,8 @@ class BotTest(unittest.TestCase):
         self.assertNotEqual(first, second)
         version = urllib.parse.parse_qs(urllib.parse.urlsplit(
             first).query)["v"][0]
-        self.assertLessEqual(len(version), 32)   # the server drops longer
+        # the server drops a longer one
+        self.assertLessEqual(len(version), server.MAX_VERSION)
 
     def test_card_style_posts_no_link_for_an_empty_day(self):
         """An empty selection posts the message the text style shows."""
@@ -737,6 +806,24 @@ class BotTest(unittest.TestCase):
         self.assertIn("Boss 1", text)
         self.assertNotIn("History", text)
 
+    def test_member_without_a_match_fetches_nothing_more(self):
+        fetched = []
+
+        async def fetch(path, **params):
+            fetched.append(path)
+            return {**wrapped([]), "members": []}
+        interaction = mock.Mock(
+            response=mock.Mock(defer=mock.AsyncMock()),
+            followup=mock.Mock(send=mock.AsyncMock()))
+        names = mock.AsyncMock(return_value={})
+        with mock.patch.object(bot, "fetch", fetch), \
+                mock.patch.object(bot, "character_names", names):
+            asyncio.run(bot.member.callback(interaction, name="nobody"))
+        self.assertEqual(fetched, ["/report"])
+        names.assert_not_awaited()
+        self.assertEqual(interaction.followup.send.await_args.args[0],
+                         "No member matches that name.")
+
     def test_member_reports_an_unknown_name(self):
         sent = self.member(embeds.Empty("no seasons stored yet"), {})
         self.assertEqual(sent.args[0], "no seasons stored yet")
@@ -770,7 +857,7 @@ class BotTest(unittest.TestCase):
             again = asyncio.run(bot.character_names())   # cached
         self.assertEqual(found, {1: "Rapi"})
         self.assertEqual(again, found)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)      # one session for both files
         self.assertTrue(all("headers" not in c for c in calls))
         bot._names.update(names={}, until=0.0)
 

@@ -335,6 +335,90 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.remark("S46", "Erin", "Back")[0], 200)
         self.assertEqual(self.store.remarks("S46"), {"e5": "Back"})
 
+    def put_runs(self, name, players, *listed):
+        """Push a season where each (openid, nickname) has one run on
+        day 1, with the union's member list."""
+        rows = [{"openid": o, "nickname": n, "day": 0, "boss_id": 1,
+                 "total_damage": 10**9, "name_localvalues": {"en": "B"}}
+                for o, n in players]
+        body = {"GetUnionRaidData": {"participate_data": rows},
+                "GetGuildMembers": {"code": 0, "data": {"items": [
+                    {"member_id": i, "nickname": n} for i, n in listed]}}}
+        status, _ = self.call("PUT", f"/seasons/{name}?force=1", "w-token",
+                              json.dumps(body).encode())
+        self.assertEqual(status, 200)
+
+    def remarks_shown(self, name):
+        return {m["member"]: m.get("remark")
+                for m in self.report(name)["members"]}
+
+    def test_a_remark_set_before_a_member_played_can_be_changed(self):
+        listed = (("2", "Amy"), ("90001", "Zed"))
+        self.put_runs("S1", [("29080-2", "Amy")], *listed)
+        self.assertEqual(self.remark("S1", "Zed", "Excused")[0], 200)
+        self.assertEqual(self.store.remarks("S1"), {"90001": "Excused"})
+        # Zed plays: the remark under the member list id still reaches them
+        self.put_runs("S1", [("29080-2", "Amy"), ("29080-90001", "Zed")],
+                      *listed)
+        self.assertEqual(self.remarks_shown("S1")["Zed"], "Excused")
+        self.assertEqual(self.remark("S1", "Zed", "Late")[0], 200)
+        self.assertEqual(self.store.remarks("S1"), {"29080-90001": "Late"})
+        self.assertEqual(self.remarks_shown("S1")["Zed"], "Late")
+        self.assertEqual(self.remark("S1", "Zed")[0], 200)
+        self.assertEqual(self.store.remarks("S1"), {})
+
+    def test_a_stuck_remark_can_be_cleared(self):
+        listed = (("2", "Amy"), ("90001", "Zed"))
+        self.put_runs("S1", [("29080-2", "Amy")], *listed)
+        self.remark("S1", "Zed", "Excused")
+        self.put_runs("S1", [("29080-2", "Amy"), ("29080-90001", "Zed")],
+                      *listed)
+        self.assertEqual(self.remark("S1", "Zed")[0], 200)
+        self.assertEqual(self.store.remarks("S1"), {})
+        self.assertIsNone(self.remarks_shown("S1")["Zed"])
+
+    def test_the_remark_under_the_openid_wins_over_an_older_one(self):
+        listed = (("2", "Amy"), ("90001", "Zed"))
+        self.put_runs("S1", [("29080-2", "Amy"), ("29080-90001", "Zed")],
+                      *listed)
+        self.store.set_remark("S1", "90001", "Old")
+        self.store.set_remark("S1", "29080-90001", "New")
+        self.assertEqual(self.remarks_shown("S1")["Zed"], "New")
+
+    def test_a_remark_follows_a_member_matched_by_nickname(self):
+        # the member list id doesn't match the openid: matched by nickname
+        self.put_runs("S1", [("29080-2", "Amy")], ("2", "Amy"), ("b7", "Bob"))
+        self.remark("S1", "Bob", "Excused")
+        self.assertEqual(self.store.remarks("S1"), {"b7": "Excused"})
+        self.put_runs("S1", [("29080-2", "Amy"), ("29080-7", "Bob")],
+                      ("2", "Amy"), ("b7", "Bob"))
+        self.assertEqual(self.remarks_shown("S1")["Bob"], "Excused")
+        self.assertEqual(self.remark("S1", "Bob", "Late")[0], 200)
+        self.assertEqual(self.store.remarks("S1"), {"29080-7": "Late"})
+
+    def test_two_listed_members_with_one_nickname_both_show(self):
+        self.put_runs("S1", [("29080-1", "Alice")], ("1", "Alice"),
+                      ("2", "Alice"))
+        members = self.report("S1")["members"]
+        self.assertEqual(sorted(m["openid"] for m in members),
+                         ["2", "29080-1"])
+
+    def test_unstorable_member_list_entries_are_left_out(self):
+        self.put_runs("S1", [("29080-2", "Amy")], ("2", "Amy"),
+                      ("3", "\ud800"), ("\ud800", "Bad"), ("~x", "Tilde"))
+        self.assertEqual(self.store.roster("S1"), [("2", "Amy"), ("3", "")])
+
+    def test_the_report_names_the_season_s_last_day(self):
+        self.put("S46", "season2.json")
+        self.assertEqual(self.report("S46", "&member=bob")["last_day"], 2)
+
+    def test_an_openid_cannot_look_like_a_member_without_runs(self):
+        body = {"GetUnionRaidData": {"participate_data": [
+            {"openid": "~zed", "nickname": "Zed", "total_damage": 1}]}}
+        status, _ = self.call("PUT", "/seasons/S1", "w-token",
+                              json.dumps(body).encode())
+        self.assertEqual(status, 400)
+
     def test_a_broken_member_list_is_left_out(self):
         for listed in (None, [], "x", {"data": {"items": "x"}},
                        {"data": {"items": [{"member_id": True},
@@ -563,10 +647,10 @@ class ServerTest(unittest.TestCase):
 
     def test_a_long_cache_buster_is_ignored(self):
         self.put("S1", "season.json")
-        long = "x" * 33
+        long = "x" * (server.MAX_VERSION + 1)
         page = self.call("GET", f"/card?season=S1&v={long}", "r-token")[1]
         self.assertNotIn(long, page)
-        short = "x" * 32
+        short = "x" * server.MAX_VERSION
         page = self.call("GET", f"/card?season=S1&v={short}", "r-token")[1]
         self.assertIn(short, page)
 

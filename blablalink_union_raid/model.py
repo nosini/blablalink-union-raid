@@ -114,6 +114,14 @@ def _text(value, field):
     return value
 
 
+def _encodable(text):
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def boss_name(localvalues, lang="en"):
     if isinstance(localvalues, dict):
         for key in (lang, "en"):
@@ -153,6 +161,8 @@ def parse(data, lang="en"):
         if not isinstance(openid, str) or not openid.strip():
             raise DataError("every run needs a non-empty openid")
         openid = _text(openid, "openid")
+        if openid.startswith("~"):
+            raise DataError("an openid can't start with '~'")
         nickname = row.get("nickname")
         if isinstance(nickname, str):
             _text(nickname, "nickname")
@@ -217,8 +227,13 @@ def roster(response):
                 or not isinstance(member_id, (str, int)) \
                 or not str(member_id).strip():
             continue
-        nickname = nickname if isinstance(nickname, str) else ""
-        found[str(member_id).strip()[:64]] = nickname[:ROSTER_NAME_CHARS]
+        member_id = str(member_id).strip()[:64]
+        nickname = nickname[:ROSTER_NAME_CHARS] \
+            if isinstance(nickname, str) else ""
+        # "~" starts the server's keys of members without runs
+        if member_id.startswith("~") or not _encodable(member_id):
+            continue
+        found[member_id] = nickname if _encodable(nickname) else ""
     return sorted(found.items()) or None
 
 
