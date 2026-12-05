@@ -4,6 +4,7 @@
 
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 import stat
 import tempfile
@@ -30,9 +31,9 @@ class Recorder(BaseHTTPRequestHandler):
 
     def record(self):
         length = int(self.headers.get("Content-Length") or 0)
-        self.rfile.read(length)
+        data = self.rfile.read(length)
         type(self).requests.append((self.command, self.path,
-                                    self.headers.get("Authorization")))
+                                    self.headers.get("Authorization"), data))
         body = type(self).body
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
@@ -104,13 +105,21 @@ class SendTest(unittest.TestCase):
                       "Bob", "Disconnected"])
             cli.main(["remark", "--url", self.base, "--season", "S46",
                       "--clear", "Bob"])
-            for bad in (["Bob"], ["--clear", "Bob", "text"]):
+            cli.main(["remark", "--url", self.base, "--season", "S46",
+                      "--no-runs", "Carol", "On holiday"])
+            for bad in (["Bob"], ["--clear", "Bob", "text"],
+                        ["--clear", "--no-runs", "Bob"]):
                 with self.assertRaises(SystemExit):
                     cli.main(["remark", "--url", self.base, "--season",
                               "S46"] + bad)
         self.assertEqual([r[:2] for r in Recorder.requests],
                          [("PUT", "/seasons/S46/remarks/Bob"),
-                          ("DELETE", "/seasons/S46/remarks/Bob")])
+                          ("DELETE", "/seasons/S46/remarks/Bob"),
+                          ("PUT", "/seasons/S46/remarks/Carol")])
+        self.assertEqual(
+            [json.loads(r[3]) for r in Recorder.requests if r[3]],
+            [{"text": "Disconnected", "no_runs": False},
+             {"text": "On holiday", "no_runs": True}])
 
     def test_http_on_loopback_is_allowed(self):
         cli.send(self.base, "DELETE", "S1", "token")

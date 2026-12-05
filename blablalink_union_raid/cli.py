@@ -243,13 +243,16 @@ def cmd_remove(args):
 def cmd_remark(args):
     if args.clear == (args.text is not None):
         raise SystemExit("error: give either the remark or --clear")
+    if args.clear and args.no_runs:
+        raise SystemExit("error: --no-runs goes with a remark, not --clear")
     check_url(args.url)
     season = stored_name(args.season)
     if args.clear:
         send(args.url, "DELETE", season, write_token(), member=args.member)
     else:
         send(args.url, "PUT", season, write_token(),
-             json.dumps({"text": args.text}).encode(), member=args.member)
+             json.dumps({"text": args.text, "no_runs": args.no_runs}
+                        ).encode(), member=args.member)
 
 
 def stored_seasons(args):
@@ -416,6 +419,10 @@ def build_parser():
                         "characters; quote it if it has spaces")
     remark.add_argument("--clear", action="store_true",
                         help="remove it, back to the worked-out remark")
+    remark.add_argument("--no-runs", action="store_true",
+                        help="the member has no runs in the season: give "
+                        "their nickname in full, and they get a row of "
+                        "their own on day 2")
     remark.set_defaults(func=cmd_remark)
 
     db = argparse.ArgumentParser(add_help=False)

@@ -142,8 +142,10 @@ class ServerTest(unittest.TestCase):
                     text = self.call("GET", path, "r-token")[1]
                     self.assertIs(json.loads(text)["remarks"], on, path)
 
-    def remark(self, season, who, text=None, token="w-token", method=None):
-        data = None if text is None else json.dumps({"text": text}).encode()
+    def remark(self, season, who, text=None, token="w-token", method=None,
+               no_runs=False):
+        body = {"text": text, **({"no_runs": True} if no_runs else {})}
+        data = None if text is None else json.dumps(body).encode()
         path = (f"/seasons/{season}/remarks/"
                 f"{urllib.parse.quote(who, safe='')}")
         return self.call(method or ("PUT" if data else "DELETE"), path,
@@ -205,6 +207,88 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.store.remarks("S46"), {})
         self.remark("S46", "Bob", "  Two\nlines\x1b[31m\u202e  ")
         self.assertEqual(self.store.remarks("S46"), {"o2": "Two lines[31m"})
+
+    def report(self, season, query=""):
+        return json.loads(self.call(
+            "GET", f"/report?format=json&season={season}{query}",
+            "r-token")[1])
+
+    def test_a_remark_for_a_member_without_runs(self):
+        self.put("S45", "season.json")
+        self.put("S46", "season2.json")
+        # Carol has no runs in S46: refused without no_runs, so a typo
+        # adds nobody
+        status, text = self.remark("S46", "Carol", "On holiday")
+        self.assertEqual(status, 404)
+        self.assertIn("--no-runs", text)
+        status, text = self.remark("S46", " Carol\n", "On holiday",
+                                   no_runs=True)
+        self.assertEqual(status, 200, text)
+        self.assertIn("Carol (no runs)", text)
+        self.assertEqual(self.store.remarks("S46"), {"~carol": "On holiday"})
+        carol = {m["member"]: m for m in self.report("S46")["members"]}["Carol"]
+        self.assertEqual(
+            (carol["days"], carol["total"], carol["rank"], carol["remark"]),
+            ({}, 0, None, "On holiday"))
+        rows = {cells[1]: cells for cells, _ in
+                sheet.season(self.report("S46")).rows}
+        self.assertEqual(rows["Carol"], ["-", "Carol", "0/1", 0, "-",
+                                         "On holiday"])
+        self.assertNotIn("Alice", rows)      # missed day 2, has no remark
+        self.assertEqual([m["member"] for m in
+                          self.report("S46", "&member=car")["members"]],
+                         ["Carol"])
+        history = json.loads(self.call("GET", "/history", "r-token")[1])
+        self.assertEqual({m["member"]: m.get("remark") for m in
+                          history["seasons"][1]["members"]}["Carol"],
+                         "On holiday")
+        # once there, a part of the nickname finds her as usual
+        self.assertEqual(self.remark("S46", "caro", "Back soon")[0], 200)
+        self.assertEqual(self.store.remarks("S46"), {"~carol": "Back soon"})
+        # with no_runs, a name is only ever matched in full
+        self.assertEqual(self.remark("S46", "bob", "Fine", no_runs=True)[0],
+                         200)
+        self.assertEqual(self.remark("S46", "Al", "Who?", no_runs=True)[0],
+                         200)
+        self.assertEqual(self.store.remarks("S46"), {
+            "~carol": "Back soon", "o2": "Fine", "~al": "Who?"})
+        self.assertEqual(self.remark("S46", "Al")[0], 200)
+        self.assertEqual(self.remark("S46", "Bob")[0], 200)
+        # her runs pushed later: the remark goes with them
+        status, _ = self.call("PUT", "/seasons/S46?force=1", "w-token",
+                              (FIXTURES / "season.json").read_bytes())
+        self.assertEqual(status, 200)
+        carol = {m["member"]: m for m in self.report("S46")["members"]}["Carol"]
+        self.assertEqual((carol["openid"], carol["remark"]),
+                         ("o3", "Back soon"))
+        self.assertEqual(self.remark("S46", "Carol", "Excused")[0], 200)
+        self.assertEqual(self.store.remarks("S46"), {"o3": "Excused"})
+        self.remark("S46", "Carol", "Both", no_runs=True)
+        self.store.set_remark("S46", "~carol", "Stale", "Carol")
+        self.assertEqual(self.remark("S46", "Carol")[0], 200)  # removes both
+        self.assertEqual(self.store.remarks("S46"), {})
+        self.assertEqual(self.remark("S46", "Carol")[0], 404)
+
+    def test_a_member_with_day_1_runs_only_shows_on_day_2(self):
+        self.put("S45", "season.json")       # Carol played day 1 only
+        self.assertEqual(self.remark("S45", "Carol", "Overslept")[0], 200)
+        rows = {cells[1]: (cells, colours) for cells, colours in
+                sheet.season(self.report("S45")).rows}
+        self.assertEqual(rows["Carol"],
+                         (["-", "Carol", "0/2", 0, "-", "Overslept"],
+                          [None, None, "red", None, "grey", "yellow"]))
+        day1 = [cells[1] for cells, _ in sheet.day(self.report("S45"), 1).rows]
+        self.assertEqual(day1.count("Carol"), 1)
+
+    def test_a_member_without_runs_needs_a_short_nickname(self):
+        self.put("S46", "season2.json")
+        for who in ("x" * 65, "\x1b\u202e"):
+            status, _ = self.remark("S46", who, "x", no_runs=True)
+            self.assertEqual(status, 400, who)
+        status, _ = self.call("PUT", "/seasons/S46/remarks/Zed", "w-token",
+                              b'{"text": "x", "no_runs": 1}')
+        self.assertEqual(status, 400)
+        self.assertEqual(self.store.remarks("S46"), {})
 
     def test_empty_data_is_never_stored(self):
         empty = json.dumps({"GetUnionRaidData": {

@@ -207,8 +207,10 @@ def history(data, name):
         members = season["members"]
         number = last_day(members)
         played, full = day_ranking(members, number) if number else ([], 0)
-        in_season = any(m["member"].strip().casefold() == wanted
-                        for m in members)
+        found = [m for m in members
+                 if m["member"].strip().casefold() == wanted]
+        in_season = bool(found)
+        own = next((m["remark"] for m in found if m.get("remark")), None)
         taken_part = taken_part or in_season
         hit = next(((rank, entry, m.get("remark")) for rank, m, entry
                     in sheet._ranked(played, full)
@@ -221,7 +223,7 @@ def history(data, name):
                 "damage": hit[1]["total"] if hit else 0,
                 "remark": remark(hit[1], number, data.get("remarks", False),
                                  hit[2])
-                if hit else ("No runs", "red"),
+                if hit else (own, "yellow") if own else ("No runs", "red"),
                 "before": before})
         before = hit[0] if hit else None
     if not taken_part:
@@ -274,18 +276,21 @@ def member(data):
     for index, m in enumerate(members[:3], 1):
         previous = m.get("previous") or {}
         rank = m.get("rank") or index
-        if compared and previous.get("rank"):
+        if not m["days"]:          # a remark of the leader's, without runs
+            rank, sign, colour = "-", "-", "grey"
+        elif compared and previous.get("rank"):
             sign, colour = change(previous["rank"], rank)
         elif compared:
             sign, colour = "New!", "yellow"
         else:
             sign, colour = "-", "grey"
         attempts, finishers = counts(m)
+        note, tint = (f"Finisher x{finishers}", "blue") if finishers \
+            else (m.get("remark", ""), "yellow") if not m["days"] \
+            else ("", None)
         summary = block(SHEET, SHEET_LEFT, [(
             [rank, clip(m["member"]), attempts, m["total"] // 10**6, sign,
-             f"Finisher x{finishers}" if finishers else ""],
-            [None, None, None, None, colour,
-             "blue" if finishers else None])])
+             note], [None, None, None, None, colour, tint])])
         rows = [([day, r["run"], clip(r["boss"], 18), r["damage"] // 10**6,
                   "Finisher" if r["final_hit"] else ""],
                  [None, None, None, None, "blue" if r["final_hit"] else None])

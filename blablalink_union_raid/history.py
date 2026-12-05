@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS remarks (
     season_id INTEGER NOT NULL REFERENCES seasons(id) ON DELETE CASCADE,
     openid TEXT NOT NULL,
     text TEXT NOT NULL,
+    nickname TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (season_id, openid)
 );
 """
@@ -102,6 +103,10 @@ class Store:
             for column in DROPPED_COLUMNS:
                 if column in have:
                     self.db.execute(f"ALTER TABLE runs DROP COLUMN {column}")
+            if "nickname" not in {row[1] for row in self.db.execute(
+                    "PRAGMA table_info(remarks)")}:
+                self.db.execute("ALTER TABLE remarks ADD COLUMN nickname "
+                                "TEXT NOT NULL DEFAULT ''")
 
     def close(self):
         self.db.close()
@@ -146,22 +151,29 @@ class Store:
                 f"{', '.join(self.names()) or 'none'}")
         return row[0]
 
-    def set_remark(self, name, openid, text):
+    def set_remark(self, name, openid, text, nickname="", replaces=()):
         """Give a member a remark of the union leader's own in a season,
         in place of the worked-out one; None or "" removes it. False when
         there was nothing to remove. Pushing the season again keeps it.
+
+        `nickname` is kept for a member without runs in the season, whose
+        `openid` is then a key the caller makes up. The remarks under the
+        keys in `replaces` go, so one member does not keep two.
         """
         season_id = self._season_id(name)
         with self.db:
+            removed = sum(self.db.execute(
+                "DELETE FROM remarks WHERE season_id = ? AND openid = ?",
+                (season_id, key)).rowcount
+                for key in (*replaces, *(() if text else (openid,))))
             if not text:
-                return self.db.execute(
-                    "DELETE FROM remarks WHERE season_id = ? AND openid = ?",
-                    (season_id, openid)).rowcount > 0
+                return removed > 0
             self.db.execute(
-                "INSERT INTO remarks (season_id, openid, text) "
-                "VALUES (?, ?, ?) ON CONFLICT (season_id, openid) "
-                "DO UPDATE SET text = excluded.text",
-                (season_id, openid, text))
+                "INSERT INTO remarks (season_id, openid, text, nickname) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT (season_id, openid) "
+                "DO UPDATE SET text = excluded.text, "
+                "nickname = excluded.nickname",
+                (season_id, openid, text, nickname))
         return True
 
     def remarks(self, name):
@@ -169,6 +181,13 @@ class Store:
         return dict(self.db.execute(
             "SELECT openid, text FROM remarks WHERE season_id = ?",
             (self._season_id(name),)))
+
+    def runless(self, name):
+        """[(key, nickname)] of the remarks given to members without runs."""
+        return self.db.execute(
+            "SELECT openid, nickname FROM remarks "
+            "WHERE season_id = ? AND nickname != '' ORDER BY rowid",
+            (self._season_id(name),)).fetchall()
 
     def run_count(self, name):
         """Number of stored runs of a season, 0 if there is none."""

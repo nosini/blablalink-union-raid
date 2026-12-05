@@ -172,6 +172,13 @@ def _day_sheet(data, number, before, note):
                       entry["total"] // 10**6, sign, text],
                      [None, None, "red" if attempts < full else None, None,
                       colour, tint]))
+    if number == HARD_DAY:
+        # the leader's own remark for a member without runs that day
+        rows += [(["-", m["member"], f"0/{full}", 0, "-", m["remark"]],
+                  [None, None, "red", None, "grey", "yellow"])
+                 for m in sorted(data["members"], key=lambda m: (
+                     m["member"].casefold(), m["openid"]))
+                 if m.get("remark") and str(number) not in m["days"]]
     total = sum(e["total"] for _, e in played)
     intro = f"**Day total** {short(total)} · {len(played)} members"
     footer = f"Updated {data['ingested_at']}"

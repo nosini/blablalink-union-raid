@@ -160,6 +160,15 @@ class EmbedTest(unittest.TestCase):
         self.assertEqual(text.count("```") % 2, 0)
         self.assertNotIn("``````", text)
 
+    def test_member_card_without_runs(self):
+        data = wrapped([], self.old)
+        data["members"] = [{"openid": "~carol", "member": "Carol", "total": 0,
+                            "level": 0, "days": {}, "rank": None,
+                            "remark": "On holiday"}]
+        text = self.plain(embeds.member(data))
+        self.assertRegex(text, r"-\s+Carol\s+0\s+0\s+-\s+On holiday")
+        self.assertNotIn("New!", text)
+
     def test_member_shows_at_most_three(self):
         data = wrapped(self.new)
         data["members"] = data["members"] * 2
@@ -403,6 +412,16 @@ class HistoryTest(unittest.TestCase):
         bob["Bob"]["remark"] = "Disconnected"
         self.assertRegex(self.plain(embeds.history(self.data, "Bob")),
                          r"S46\s+1\s+1/1\s+2500\s+-\s+Disconnected")
+
+    def test_history_shows_an_own_remark_without_runs(self):
+        members = self.data["seasons"][1]["members"]
+        {m["member"]: m for m in members}["Alice"]["remark"] = "Excused"
+        members.append({"openid": "~carol", "member": "Carol", "days": {},
+                        "remark": "On holiday"})
+        self.assertRegex(self.plain(embeds.history(self.data, "Alice")),
+                         r"S46\s+-\s+0/1\s+0\s+-\s+Excused")
+        self.assertRegex(self.plain(embeds.history(self.data, "carol")),
+                         r"S46\s+-\s+0/1\s+0\s+-\s+On holiday")
 
     def test_unknown_name_explains_what_to_do(self):
         with self.assertRaises(embeds.Empty) as raised:

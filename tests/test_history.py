@@ -181,6 +181,23 @@ class StoreTests(unittest.TestCase):
                          "bbg001_boss_intercept")
         Store(self.path)                             # opening again is fine
 
+    def test_remarks_without_nicknames_are_migrated(self):
+        store = Store(self.path)
+        store.save("s1", [member("o1", "Alice", 10)])
+        store.db.executescript("""
+            DROP TABLE remarks;
+            CREATE TABLE remarks (season_id INTEGER NOT NULL
+                REFERENCES seasons(id) ON DELETE CASCADE,
+                openid TEXT NOT NULL, text TEXT NOT NULL,
+                PRIMARY KEY (season_id, openid));
+            INSERT INTO remarks VALUES (1, 'o1', 'Kept');""")
+        store.close()
+        store = Store(self.path)
+        self.assertEqual(store.remarks("s1"), {"o1": "Kept"})
+        self.assertEqual(store.runless("s1"), [])
+        store.set_remark("s1", "~bob", "Away", "Bob")
+        self.assertEqual(store.runless("s1"), [("~bob", "Bob")])
+
     def test_intermediate_columns_are_dropped(self):
         store = Store(self.path)
         store.db.execute("ALTER TABLE runs ADD COLUMN element_id INTEGER DEFAULT 0")

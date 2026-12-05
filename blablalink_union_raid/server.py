@@ -13,7 +13,9 @@ exposure are the reverse proxy's job; this listens on plain HTTP.
     PUT /seasons/<name>/remarks/<member>
                              body: {"text": "..."}; the union leader's own
                              remark for a member (name or openid), shown in
-                             place of the worked-out one on day 2
+                             place of the worked-out one on day 2; with
+                             "no_runs": true, <member> may also be the
+                             nickname of a member without runs
     DELETE /seasons/<name>/remarks/<member>
                              back to the worked-out remark (write token)
     GET /seasons             one line per stored season
@@ -46,7 +48,7 @@ from . import compare as comparison
 from . import report
 from . import sheet
 from .history import HistoryError, Store
-from .model import DataError, days, parse
+from .model import DataError, Member, days, parse
 from .text import plain
 
 MAX_BODY = 20 * 1024 * 1024
@@ -54,6 +56,10 @@ NAME = re.compile(r"[\w.\-]{1,64}")
 REMARK_CHARS = 64
 MAX_REMARK_BODY = 4096
 REMARK_PATH = re.compile(r"/seasons/([^/]+)/remarks/([^/]+)")
+NICKNAME_CHARS = 64
+# The made-up openid of a member without runs who has a remark: an openid
+# from the API is a number, so it can't start with this.
+RUNLESS = "~"
 DATA_KEYS = ("GetUnionRaidData", "GetUnionRaidDataOfGuildSeason")
 
 PRIVATE = (("Cache-Control", "private, no-store"),)
@@ -106,15 +112,17 @@ class MemberError(LookupError):
     """No member, or more than one, matches; the message says which."""
 
 
-def find_member(members, who):
+def find_member(members, who, partial=True):
     """The member whose openid or nickname is `who` (ignoring case), or
-    failing that the only one whose nickname contains it."""
+    failing that (with `partial`) the only one whose nickname contains it."""
     wanted = who.strip().casefold()
     if not wanted:
         raise MemberError("no member given")
-    for test in (lambda m: wanted in (m.openid.casefold(),
-                                      m.nickname.strip().casefold()),
-                 lambda m: wanted in m.nickname.casefold()):
+    tests = [lambda m: wanted in (m.openid.casefold(),
+                                  m.nickname.strip().casefold())]
+    if partial:
+        tests.append(lambda m: wanted in m.nickname.casefold())
+    for test in tests:
         found = [m for m in members if test(m)]
         if len(found) == 1:
             return found[0]
@@ -126,19 +134,64 @@ def find_member(members, who):
     raise MemberError(f"no member matches {plain(who)!r}")
 
 
-def remark_text(body):
-    """The remark from a PUT body, as one short line of printable text."""
+def remark_body(body):
+    """(remark, no_runs) from a PUT body; the remark is one short line of
+    printable text."""
     data = json.loads(body, parse_constant=_no_constants)
     text = data.get("text") if isinstance(data, dict) else None
     if not isinstance(text, str):
         raise ValueError('expected {"text": "..."}')
-    text = " ".join(plain(text).split())
+    no_runs = data.get("no_runs", False)
+    if not isinstance(no_runs, bool):
+        raise ValueError("no_runs is true or false")
+    text = one_line(text)
     if not text:
         raise ValueError("the remark is empty")
     if len(text) > REMARK_CHARS:
         raise ValueError(f"the remark is longer than {REMARK_CHARS} "
                          "characters")
-    return text
+    return text, no_runs
+
+
+def one_line(text):
+    return " ".join(plain(text).split())
+
+
+def runless_key(nickname):
+    """The made-up openid under which a member without runs keeps a remark."""
+    return RUNLESS + one_line(nickname).casefold()
+
+
+def season_remarks(store, name, members):
+    """openid -> the union leader's own remark in a season, and the members
+    without runs who have one, as Members without runs.
+
+    A remark given to a member without runs goes to the member with that
+    nickname once their runs are stored, as long as only one has it.
+    """
+    own = store.remarks(name)
+    named = {}
+    for m in members:
+        named.setdefault(one_line(m.nickname).casefold(), []).append(m)
+    runless = []
+    for key, nickname in store.runless(name):
+        text = own.pop(key, None)
+        if text is None:
+            continue
+        found = named.get(one_line(nickname).casefold(), [])
+        if len(found) == 1:
+            own.setdefault(found[0].openid, text)
+        else:
+            own[key] = text
+            runless.append(Member(key, nickname))
+    return own, runless
+
+
+def runless_entry(member, own, day):
+    """The report JSON of a member without runs who has a remark."""
+    return {"openid": member.openid, "member": member.nickname, "total": 0,
+            "level": 0, "days": {}, **({"rank": None} if day is None else {}),
+            "remark": own[member.openid]}
 
 
 def make_handler(store, lock, write_token, read_token):
@@ -221,7 +274,7 @@ def make_handler(store, lock, write_token, read_token):
             if not self.authorized(write_token):
                 return
             name, who = unquote(match.group(1)), unquote(match.group(2))
-            text = None
+            text, no_runs = None, False
             if self.command == "PUT":
                 if self.headers.get("Transfer-Encoding"):
                     return self.reply(411, "length required\n")
@@ -232,21 +285,43 @@ def make_handler(store, lock, write_token, read_token):
                 if not 0 < length <= MAX_REMARK_BODY:
                     return self.reply(413, "body missing or too large\n")
                 try:
-                    text = remark_text(self.rfile.read(length))
+                    text, no_runs = remark_body(self.rfile.read(length))
                 except (ValueError, RecursionError) as exc:
                     return self.reply(400, f"bad remark: {exc}\n")
+                if no_runs and not 0 < len(one_line(who)) <= NICKNAME_CHARS:
+                    return self.reply(400, "a member without runs needs a "
+                                      f"nickname of 1 to {NICKNAME_CHARS} "
+                                      "characters\n")
             try:
                 with lock:
-                    member = find_member(store.load(name), who)
-                    changed = store.set_remark(name, member.openid, text)
+                    members = store.load(name)
+                    _, runless = season_remarks(store, name, members)
+                    try:
+                        member = find_member(members + runless, who,
+                                             partial=not no_runs)
+                    except MemberError as exc:
+                        if not (no_runs and str(exc).startswith("no ")):
+                            raise
+                        member = Member(runless_key(who), one_line(who))
+                    if member.runs:
+                        changed = store.set_remark(
+                            name, member.openid, text,
+                            replaces=[runless_key(member.nickname)])
+                    else:
+                        changed = store.set_remark(
+                            name, member.openid, text, member.nickname)
             except HistoryError as exc:
                 return self.reply(404, f"{exc}\n")
             except MemberError as exc:
-                return self.reply(404 if str(exc).startswith("no ") else 409,
-                                  f"{exc}\n")
+                if not str(exc).startswith("no "):
+                    return self.reply(409, f"{exc}\n")
+                hint = "; for a member without runs in the season, use " \
+                    "remark --no-runs" if self.command == "PUT" else ""
+                return self.reply(404, f"{exc}{hint}\n")
             nickname = plain(member.nickname)
             if text:
-                return self.reply(200, f"{name}: {nickname} ({member.openid})"
+                who = member.openid if member.runs else "no runs"
+                return self.reply(200, f"{name}: {nickname} ({who})"
                                   f" now has the remark {text!r}\n")
             if not changed:
                 return self.reply(404, f"{name}: {nickname} has no remark "
@@ -370,10 +445,14 @@ def make_handler(store, lock, write_token, read_token):
 
         def read_json(self, path, query):
             if path == "/history":
-                return json.dumps({"remarks": remarks_on(), "seasons": [
-                    {"name": n, "ingested_at": w, "members": brief(
-                        store.load(n), store.remarks(n))}
-                    for n, w, _, _ in store.seasons()]})
+                seasons = []
+                for n, w, _, _ in store.seasons():
+                    members = store.load(n)
+                    own, runless = season_remarks(store, n, members)
+                    seasons.append({"name": n, "ingested_at": w,
+                                    "members": brief(members + runless, own)})
+                return json.dumps({"remarks": remarks_on(),
+                                   "seasons": seasons})
             if path == "/seasons":
                 return json.dumps([
                     {"name": n, "ingested_at": w, "members": m, "total": t}
@@ -390,12 +469,14 @@ def make_handler(store, lock, write_token, read_token):
                     if wanted in m.nickname.casefold()} if wanted else None
             day = int(query["day"]) if "day" in query else None
             when = next(w for n, w, _, _ in store.seasons() if n == name)
-            own = store.remarks(name)
+            own, runless = season_remarks(store, name, members)
             shown = json.loads(report.as_json(
                 members, day, previous, before, only))
             for m in shown:
                 if m["openid"] in own:
                     m["remark"] = own[m["openid"]]
+            shown += [runless_entry(m, own, day) for m in runless
+                      if not wanted or wanted in m.nickname.casefold()]
             return json.dumps({
                 "season": name, "ingested_at": when,
                 "compared_with": before if previous else None,

@@ -113,6 +113,25 @@ class RemarkTest(unittest.TestCase):
         self.assertEqual(sheet.day(data, 2).rows[0][0][5], "Naisu Gemmu")
         self.assertEqual(sheet.day(data, 1).rows[0][0][5], "")
 
+    def test_an_own_remark_without_day_2_runs_gets_a_row(self):
+        late = member("b", "Late", {1: [(B, False)] * 3})
+        late["remark"] = "Overslept"
+        away = {"openid": "~away", "member": "Away", "total": 0, "days": {},
+                "remark": "On holiday"}
+        quiet = member("c", "Quiet", {1: [(B, False)]})   # no remark
+        data = season(member("a", "Full", {2: [(B, False)] * 3}),
+                      away, late, quiet)
+        rows = [(cells, colours) for cells, colours in sheet.season(data).rows]
+        self.assertEqual([cells[1] for cells, _ in rows],
+                         ["Full", "Away", "Late"])
+        self.assertEqual(rows[1], (["-", "Away", "0/3", 0, "-", "On holiday"],
+                                   [None, None, "red", None, "grey",
+                                    "yellow"]))
+        # only on day 2, where the remarks are
+        self.assertEqual([c[1] for c, _ in sheet.day(data, 1).rows],
+                         ["Late", "Quiet"])
+
+
 
 if __name__ == "__main__":
     unittest.main()

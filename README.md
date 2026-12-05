@@ -230,6 +230,21 @@ line of at most 64 characters (quote it when it has spaces; put `--` before
 a remark that starts with `-`). `--clear` goes back to the worked-out
 remark. Removing the season removes its remarks too.
 
+A member who has no runs in the season (for example, someone who did not
+take part at all) needs `--no-runs` and their nickname in full:
+
+```
+blablalink-union-raid remark --url https://raid.example.org --season S47 --no-runs Carol "On holiday"
+```
+
+Without `--no-runs`, a name that matches no member is refused, so a typo
+does not add a member. Members whose remark is set but who have no runs on
+day 2 (also those who only played day 1) are listed below the ranked
+members on the day 2 sheet, with `-` as their rank and `0/3` attempts, and
+`/raid me` shows the remark in place of "No runs". If runs under that
+nickname are pushed later, the remark goes to that member. `--clear Carol`
+removes the remark again, without `--no-runs`.
+
 ### Card images and link previews (optional)
 
 The coloured text tables wrap badly on a phone. `RAID_STYLE` picks what
