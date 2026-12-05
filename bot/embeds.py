@@ -304,30 +304,48 @@ def history(data, name):
                 "Rank on each season's final day · matched on your nickname")
 
 
-RUNS = ["Day", "Run", "Boss", "Dmg (M)", "Remark"]
+RUNS = ["Day", "Run", "Boss", "Dmg (M)", ""]
 RUNS_LEFT = {2, 4}
+BOSS_WIDTH = 22
 MAX_RUNS = 30
-TEAM_CHARS = 120
+TEAM_WIDTH = 36     # a team line, indent included: fits a phone's code block
 FEW_SEASONS = 4     # history rows kept before runs are dropped to fit
+BOLD = f"{ESC}[1m"
+FINISHER = "Fin"
 
 
-def team_line(squad, names):
-    """A run's squad as one indented line of names, '' without a squad."""
-    found = characters.team(squad or [], names or {})
-    text = clean(", ".join(found)).replace("`", "'")
-    if len(text) > TEAM_CHARS:
-        text = text[:TEAM_CHARS - 1] + "…"
-    return f"  {text}" if text else ""
+def team_lines(squad, names, width=TEAM_WIDTH):
+    """A run's squad as indented lines of names, broken between names so
+    Discord never has to break one; [] without a squad."""
+    found = [clip(name, width - 2)
+             for name in characters.team(squad or [], names or {})]
+    lines, line = [], ""
+    for i, name in enumerate(found):
+        piece = name + ("," if i < len(found) - 1 else "")
+        if line and len(line) + 1 + len(piece) > width - 2:
+            lines.append(line)
+            line = piece
+        else:
+            line = f"{line} {piece}" if line else piece
+    if line:
+        lines.append(line)
+    return [f"  {line}" for line in lines]
 
 
 def runs_block(rows, teams):
-    """The runs table with each run's team on the line below it."""
-    head, body = table_lines(RUNS, RUNS_LEFT, rows)
+    """The runs table, each run in bold with its team on the lines below.
+
+    `rows` are plain cells; a run that finished off the boss ends in
+    FINISHER, painted blue."""
+    head, body = table_lines(RUNS, RUNS_LEFT, [(cells, None)
+                                               for cells in rows])
     lines = [head]
     for line, team in zip(body, teams):
-        lines.append(line)
-        if team:
-            lines.append(team)
+        if line.endswith(FINISHER):
+            line = line[:-len(FINISHER)] + f"{ESC}[1;{ANSI['blue']}m" \
+                + FINISHER
+        lines.append(f"{BOLD}{line}{RESET}")
+        lines.extend(team)
     return "```ansi\n" + "\n".join(lines) + "\n```"
 
 
@@ -371,11 +389,10 @@ def member(data, past=None, names=None):
             [rank, clip(m["member"]), attempts, m["total"] // 10**6, sign,
              note], [None, None, None, None, colour, tint])])
         runs = [r for entry in m["days"].values() for r in entry["runs"]]
-        rows = [([day, r["run"], clip(r["boss"], 18), r["damage"] // 10**6,
-                  "Finisher" if r["final_hit"] else ""],
-                 [None, None, None, None, "blue" if r["final_hit"] else None])
+        rows = [[day, r["run"], clip(r["boss"], BOSS_WIDTH),
+                 r["damage"] // 10**6, FINISHER if r["final_hit"] else ""]
                 for day, entry in m["days"].items() for r in entry["runs"]]
-        teams = [team_line(r.get("squad"), names) for r in runs]
+        teams = [team_lines(r.get("squad"), names) for r in runs]
         intro, seasons = history_table(season_results(past, owner(m))) \
             if past else ("", [])
         title = embed_text(f"{m['member']} · {data['season']}", TITLE_LIMIT)

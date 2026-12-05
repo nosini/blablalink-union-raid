@@ -171,8 +171,33 @@ class EmbedTest(unittest.TestCase):
             names=names)
         lines = self.plain(built).splitlines()
         first = next(i for i, line in enumerate(lines) if "Boss 1" in line)
-        self.assertEqual(lines[first + 1],
-                         "  Liter, Crown, Naga, Red Hood, #305001")
+        self.assertEqual(lines[first + 1:first + 3],
+                         ["  Liter, Crown, Naga, Red Hood,", "  #305001"])
+        self.assertTrue(lines[first].startswith("  1    1  Boss 1"))
+
+    def test_teams_break_between_names_and_fit_a_phone(self):
+        names = {1: "Brid: Silent Track", 2: "Liter", 3: "Marian: Queen",
+                 4: "Scarlet: Goddeath", 5: "Mihara: Bonding Chain"}
+        squad = [{"slot": i, "tid": i} for i in range(1, 6)]
+        self.assertEqual(embeds.team_lines(squad, names), [
+            "  Brid: Silent Track, Liter,",
+            "  Marian: Queen, Scarlet: Goddeath,",
+            "  Mihara: Bonding Chain"])
+        self.assertEqual(embeds.team_lines([], names), [])
+        long = embeds.team_lines([{"slot": 1, "tid": 1}], {1: "x" * 80})
+        self.assertEqual(len(long), 1)
+        self.assertLessEqual(len(long[0]), embeds.TEAM_WIDTH)
+
+    def test_runs_are_bold_and_a_finishing_run_says_so(self):
+        block = embeds.runs_block(
+            [[2, 1, "Boss", 10, ""], [2, 2, "Boss", 5, embeds.FINISHER]],
+            [["  A, B"], []])
+        lines = block.splitlines()
+        self.assertEqual(lines[1], "Day  Run  Boss  Dmg (M)")
+        self.assertEqual(lines[2], "\x1b[1m  2    1  Boss       10\x1b[0m")
+        self.assertEqual(lines[3], "  A, B")
+        self.assertEqual(lines[4], "\x1b[1m  2    2  Boss        5  "
+                                   "\x1b[1;34mFin\x1b[0m")
 
     def test_member_shows_the_history_like_me(self):
         past = {"seasons": [

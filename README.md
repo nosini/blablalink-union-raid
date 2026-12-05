@@ -212,8 +212,9 @@ without the member list.
 
 `/raid member NAME` shows each member whose nickname contains NAME (up
 to three) in one season, the latest by default: their rank, attempts,
-damage and change, and every run with the boss, the damage and the team
-on the line below it, its characters in slot order. Below that comes
+damage and change, and every run in bold with the boss, the damage and
+"Fin" when it finished off the boss, and the team on the lines below it,
+its characters in slot order. Below that comes
 what `/raid me` shows: the member's result on the final day of every
 stored season, with the number of seasons, their best rank and their
 average rank. The seasons are matched by openid, so a renamed member
